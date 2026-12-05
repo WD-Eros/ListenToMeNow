@@ -1,0 +1,18 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Rust
+native/target/
+target/
+
+# Local environment
+.env
+.env.*
+*.keystore
+*.jks
+key.properties
+local.properties

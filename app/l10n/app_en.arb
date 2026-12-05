@@ -1,0 +1,10 @@
+{
+  "@@locale": "en",
+  "appTitle": "Listen To Me Now",
+  "@appTitle": { "description": "Application name shown in the window title and home screen." },
+  "engineVersion": "Audio engine {version}",
+  "@engineVersion": {
+    "description": "Shows the version reported by the Rust audio engine.",
+    "placeholders": { "version": { "type": "String", "example": "0.1.0" } }
+  }
+}
