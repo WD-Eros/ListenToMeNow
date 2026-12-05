@@ -16,7 +16,7 @@ A **local** music player that opens instantly, respects your files bit for bit, 
 
 ## Platforms
 
-Windows 10+, Linux (x64, arm64), Android 7+, iOS 15+.
+Windows 10+, Linux (x64, arm64), Android 8+, iOS 15+.
 
 ## Stack
 

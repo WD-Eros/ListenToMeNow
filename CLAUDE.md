@@ -16,7 +16,7 @@
 5. **Tout reste sur l'appareil.** Pas de télémétrie, pas de compte, statistiques stockées localement.
 
 ## Plateformes cibles
-Windows 10+, Linux (Ubuntu/Debian/Kali, x64 et arm64), Android 7+, iOS 15+.
+Windows 10+, Linux (Ubuntu/Debian/Kali, x64 et arm64), Android 8+ (API 26, imposé par AAudio — voir docs/adr/0001), iOS 15+.
 L'iOS se compile sur macOS uniquement : on utilisera GitHub Actions (runners macOS) pour ça, ne tente pas de le compiler en local sur Ubuntu.
 La taille de l'appli n'est pas une contrainte (jusqu'à environ 4 Go), mais le temps de démarrage en est une.
 
@@ -24,7 +24,7 @@ La taille de l'appli n'est pas une contrainte (jusqu'à environ 4 Go), mais le t
 - **Interface** : Flutter (Dart), moteur de rendu Impeller, gestion d'état Riverpod, navigation go_router.
 - **Moteur audio** : Rust, branché à Flutter via `flutter_rust_bridge`.
   - Décodage : `symphonia` (FLAC, MP3, AAC/M4A, ALAC, WAV/AIFF, Vorbis). Opus via `libopus` si besoin.
-  - Sortie : `cpal` (WASAPI, ALSA/PipeWire, CoreAudio, AAudio). Étudier le mode exclusif WASAPI et l'accès direct ALSA pour le bit-perfect.
+  - Sortie : `cpal` (WASAPI, ALSA/PipeWire, CoreAudio, AAudio). Bit-perfect : sortie partagée par défaut ; « Sortie directe (exclusive) » proposée dans le mode Ingé Son (accès direct ALSA `hw:`, mode exclusif WASAPI).
   - Rééchantillonnage : `rubato`. Tags : `lofty`.
   - Le thread audio est temps réel : aucune allocation, aucun verrou bloquant, aucune E/S dedans.
 - **Bibliothèque et statistiques** : SQLite (via le Rust, `rusqlite`), index des fichiers mis à jour de façon incrémentale.
