@@ -72,8 +72,8 @@ Add `[profile.dev.package."*"] opt-level = 3` so debug app builds still decode a
 3. The callback computes `y = x * g` (skipped when `g == 1.0`) and then quantizes:
    - **F32:** `y as f32`. Exact for sources up to 24 bits at unity. Never dithered.
    - **I16/I24/I32 (Q bits):** `v = round(y * 2^(Q-1) + d)`, clamped to `[-2^(Q-1), 2^(Q-1)-1]`. At unity with source depth N <= Q, `y * 2^(Q-1) = s * 2^(Q-N)` is an exact integer, so the output bits are the source bits, left-aligned.
-   - **Dither `d`:** TPDF, the sum of two independent uniforms in [-0.5, 0.5) LSB, from a per-channel xorshift64* generator, with no noise shaping. It is applied **iff** the output is an integer format **and** at least one of these holds: `g != 1.0`, resampling is active, N > Q, or a ramp is running. Otherwise `d = 0`.
-   - Clipped samples (from resampler overshoot) are counted.
+   - **Dither `d`:** TPDF, the sum of two independent uniforms in [-0.5, 0.5) LSB, from a per-channel xorshift64* generator, with no noise shaping. It is applied **iff** the output is an integer format **and** at least one of these holds: `g != 1.0`, resampling is active, the source is lossy (no integer bit depth: MP3, AAC, Vorbis), N > Q, or a ramp is running. Otherwise `d = 0`. Per-channel generators are seeded through splitmix64 so small seeds stay uncorrelated.
+   - Clipped samples (from resampler overshoot) are counted. Clipping is judged on `y * 2^(Q-1)` before dither, so dither alone never counts as a clip.
 4. **Format choice.** Direct: the deepest integer format (I32 > I24 > I16); F32 only if that integer format is shallower than the source. Shared: F32 (mixer-native), else the deepest integer format.
 5. **Reported `bit_perfect`** = Direct, and no resampling, and identity channel map, and `g == 1.0`, and no dither. Shared paths never claim it.
 6. **Volume** is a linear gain in [0, 1]; 100 % in the UI is exactly `1.0`. Gain changes ramp over one callback.
@@ -251,7 +251,7 @@ pub struct EngineError { pub kind: EngineErrorKind, pub message: String } // thr
 **RT protocol (`output/protocol.rs`).**
 ```rust
 pub enum Marker {   // Copy; pushed only by the decoder, with non-decreasing `at`
-    Segment { at: u64, token: u16, requantize: bool }, // requantize = resampling || source bits > Q
+    Segment { at: u64, token: u16, requantize: bool }, // requantize = resampling || lossy source || source bits > Q
     End { at: u64, reason: EndReason },                // EndReason::{EndOfQueue, Reconfigure}
 }
 // SharedState (Arc, one per stream). Decoder -> callback: flush_to: AtomicU64.

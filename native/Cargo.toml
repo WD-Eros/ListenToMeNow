@@ -12,3 +12,8 @@ flutter_rust_bridge = "=2.13.0"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+# Dependencies are always optimized so debug builds still decode and
+# resample in real time (see docs/adr/0001, D2).
+[profile.dev.package."*"]
+opt-level = 3
