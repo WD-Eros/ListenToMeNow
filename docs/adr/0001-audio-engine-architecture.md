@@ -299,6 +299,17 @@ Deviations and findings from implementation and adversarial review:
 - **Renderer safety.** Fades use an integer frame counter, so the level can never exceed 1.0; a non-finite or out-of-range gain is ignored; the sample is acquired before markers are applied (closes the two-ring ordering race on I3).
 - **Fixtures.** flacenc 0.5.1 writes a non-conforming STREAMINFO minimum block size; test fixtures patch it (libFLAC files are unaffected). Codec fixtures come from `native/tests/fixtures/generate.sh`.
 
+## Implementation notes (step 4, 2026-12-06)
+- **Decoder protocol** (`decode/mod.rs`). Commands: `Play { token, path, start_frame }` (start, skip, or seek into another track; flushes), `Seek { of, token, frame }`, `SetNext { after, token, path }`, `NoNext { after }`, `Attach { token, writer }`, `Stop`. Events: `SegmentQueued`, `NeedNext { after }`, `NeedStream { token, format }`, `TrackFailed`, `SeekIgnored`, `Ended`.
+- **Answers name their question** (`after`, `token`, `of`). An answer overtaken by a later `Play` is ignored, so a late `Attach` or `SetNext` can never move or replace the wrong track. `Seek` names a segment of the track it targets; if the decoder has already moved on, it replies `SeekIgnored` and control sends `Play` instead.
+- **End after a flush.** The renderer discards up to the first `Segment` at or after `flush_to`, so an `End` pushed right after a flush (skip to an incompatible or missing last track) is preceded by a placeholder `Segment` with token `NO_TRACK` (`u16::MAX`, never assigned by control).
+- **More than 8 channels** is refused as `UnsupportedChannelLayout` (by `negotiate` and by the decoder) and the track is skipped.
+- **The decoder asks instead of being told.** Each time a track starts it sends `NeedNext`; when a track ends before the answer arrives, it waits rather than ending the queue. This removes the race between a short track ending and control's `SetNext`. A track that fails to open is reported and followed by another `NeedNext`, so broken files are skipped gaplessly.
+- **Streams are requested, not pushed.** The decoder has no stream until control answers `NeedStream` with `Attach`. When the next track does not fit (rate or channels), it pushes `End(Reconfigure)` and asks again; `Ended` is sent only once the End marker is in the ring, so control can drain the old stream before attaching the new one. `Play` into an incompatible format follows the same path after the flush.
+- **Every seek gets a new token**, so control can map tokens to (track, start frame) without ambiguity. A seek requested for a track the decoder has already finished must be sent as `Play`.
+- **Negotiation types** live in `output/negotiate.rs` (re-exported from `output/mod.rs`). Mono plays as stereo only when the device has no mono configuration.
+- **Gapless verified**: FLAC split off the block grid is bit-exact through the renderer; mixed FLAC/WAV share a stream; a rate change opens a second stream and continues gaplessly in it; MP3 (LAME tag) and Vorbis pairs play back at exactly the original length, aligned to the frame.
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.
@@ -310,6 +321,7 @@ Deviations and findings from implementation and adversarial review:
 - **R4. No RT priority** for cpal's ALSA thread. This is mitigated by deep buffers; enable `realtime-dbus` (libdbus-1-dev and rtkit) only if the xrun counter shows a need.
 - **R5. Young major versions.** symphonia 0.6 and cpal 0.18 are recent, and most online examples target 0.5 and 0.15. Versions are pinned by the committed `Cargo.lock`, and upgrades are deliberate.
 - **R7. symphonia limits found in review:** chained Ogg streams stop at the first link (`ResetRequired` is not handled yet); VBR MP3 without a Xing/Info header is truncated by symphonia's length estimate (to report upstream); `total_frames` is only a hint for lossy files.
+- **R8. Stale Segment at exactly `flush_to`.** If a gapless handoff queued `Segment(B)` and `End` at the same frame W (B has no audio at all), and the user skips before the callback reaches W, the callback may apply that stale `End` before the new `Segment` arrives: `stream_end` is set for one callback. Control (step 7) must only trust `stream_end` when no flush is pending (`flush_to <= read_pos`). A full fix needs a flush epoch in markers; not worth it for zero-length tracks unless step 7 shows otherwise.
 - **R6. Out of Phase 1:**
   - Opus (needs libopus).
   - WASAPI exclusive mode.

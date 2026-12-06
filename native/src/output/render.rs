@@ -4,8 +4,11 @@
 //! frees, locks, logs or performs I/O. Missing data renders as silence.
 
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use super::protocol::{pack_playhead, EndReason, Marker, StreamReader, Transport, MAX_CHANNELS};
+use super::protocol::{
+    pack_playhead, EndReason, Marker, SharedState, StreamReader, Transport, MAX_CHANNELS,
+};
 use super::quantize::{needs_dither, DitherInputs, OutputSample, Tpdf};
 
 /// Fade length for transport actions (pause, resume, seek): 5 ms.
@@ -68,6 +71,16 @@ impl<T: OutputSample> Renderer<T> {
             frame: [0.0; MAX_CHANNELS],
             _format: std::marker::PhantomData,
         }
+    }
+
+    /// Shared state of the stream being rendered.
+    pub fn shared(&self) -> &Arc<SharedState> {
+        &self.input.shared
+    }
+
+    /// Whole frames waiting in the sample ring (diagnostics and tests).
+    pub fn buffered_frames(&self) -> usize {
+        self.input.samples.slots() / self.channels
     }
 
     /// Fills `out` (interleaved device buffer) and publishes the playhead.

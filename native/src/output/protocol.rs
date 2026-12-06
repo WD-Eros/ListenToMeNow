@@ -134,6 +134,7 @@ pub struct StreamWriter {
     markers: Producer<Marker>,
     shared: Arc<SharedState>,
     channels: usize,
+    sample_rate: u32,
     write_pos: u64,
 }
 
@@ -160,6 +161,7 @@ pub fn stream_channel(sample_rate: u32, channels: usize) -> (StreamWriter, Strea
         markers: marker_tx,
         shared: Arc::clone(&shared),
         channels,
+        sample_rate,
         write_pos: 0,
     };
     let reader = StreamReader {
@@ -171,9 +173,27 @@ pub fn stream_channel(sample_rate: u32, channels: usize) -> (StreamWriter, Strea
     (writer, reader)
 }
 
+impl std::fmt::Debug for StreamWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamWriter")
+            .field("sample_rate", &self.sample_rate)
+            .field("channels", &self.channels)
+            .field("write_pos", &self.write_pos)
+            .finish_non_exhaustive()
+    }
+}
+
 impl StreamWriter {
     pub fn shared(&self) -> &Arc<SharedState> {
         &self.shared
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
     }
 
     /// Frames written since the stream was created.

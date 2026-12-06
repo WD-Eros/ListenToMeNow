@@ -1,6 +1,8 @@
 //! Deterministic reference fixtures, synthesized at test time.
 #![allow(dead_code)] // Each test binary uses a different subset.
 
+pub mod harness;
+
 use std::path::PathBuf;
 
 /// An integer PCM signal with known samples (interleaved).
