@@ -169,7 +169,7 @@ pub struct OutputInfo { pub device_name: String, pub path: OutputPath, pub sampl
 pub enum OutputPath { Direct, Shared }
 pub enum OutputSampleFormat { I16, I24, I32, F32 }
 pub struct OutputDeviceInfo { pub id: String, pub name: String, pub path: OutputPath, pub is_default: bool }
-pub enum EngineErrorKind { InvalidArgument, FileNotFound, UnsupportedFormat, DecodeFailed,
+pub enum EngineErrorKind { InvalidArgument, FileNotFound, AccessDenied, UnsupportedFormat, DecodeFailed,
     UnsupportedChannelLayout, DeviceUnavailable, DeviceBusy, EngineUnavailable, Internal }
 pub struct EngineError { pub kind: EngineErrorKind, pub message: String } // thrown as a Dart exception
 ```
@@ -251,7 +251,7 @@ pub struct EngineError { pub kind: EngineErrorKind, pub message: String } // thr
 **RT protocol (`output/protocol.rs`).**
 ```rust
 pub enum Marker {   // Copy; pushed only by the decoder, with non-decreasing `at`
-    Segment { at: u64, token: u16, requantize: bool }, // requantize = resampling || lossy source || source bits > Q
+    Segment { at: u64, token: u16, source_bits: Option<u8>, resampling: bool }, // dither per D3.3
     End { at: u64, reason: EndReason },                // EndReason::{EndOfQueue, Reconfigure}
 }
 // SharedState (Arc, one per stream). Decoder -> callback: flush_to: AtomicU64.
@@ -286,6 +286,19 @@ Each step must pass `cargo fmt`/`clippy`/`test` and `flutter analyze`, and the a
 9. **Android (after Q1).** minSdk 26, cpal for Android, `platform/android.rs` plus Kotlin `AudioBootstrap`, MixerRate, READ_MEDIA_AUDIO. Verify on the Redmi with a `--profile` build, and record the startup time.
 10. **Acceptance.** Run the manual acceptance list, record the figures in `docs/ROADMAP.md`, and set this ADR to Accepted, noting any deviations.
 
+## Implementation notes (steps 1-3, 2026-12-06)
+Deviations and findings from implementation and adversarial review:
+- **Seek alignment.** The position after a seek comes from the first decoded packet's `pts + trim_start`, never from `SeekedTo` (Vorbis lands 1024 frames off, MKV lands after the target). If the container lands late, the seek backs off and retries; after end of stream the file is reopened first (MP4/MKV readers cannot seek from EOF).
+- **Lossy preroll.** Lossy seeks start 8192 frames early and discard them, so MP3/Vorbis output is bit-identical to a continuous decode. AAC is not: symphonia's AAC decoder keeps random state (noise substitution), so a seek is position-exact but not bit-identical.
+- **MKV timestamps** are in milliseconds: seeks are accurate to about 1 ms there.
+- **ALAC** depth is read from its magic cookie (symphonia reports none), so ALAC stays bit-perfect.
+- **Truncated files** play what they contain, then end normally. Corrupt packets are skipped with a warning.
+- **Errors.** `AccessDenied` added (unreadable file, revoked media permission); a directory is `InvalidArgument`.
+- **Markers** carry `source_bits` and `resampling` so the callback applies D3.3 itself. After `request_flush`, the decoder must push a `Segment` at `flush_to` before any other marker: the callback drops every marker before that Segment (stale `End` included) and clears `stream_end`. The playhead stays frozen until that Segment arrives.
+- **Underruns** render silence at once (there is no lookahead to ramp down) and the returning audio fades in; this replaces the D6 "ramp-down" wording.
+- **Renderer safety.** Fades use an integer frame counter, so the level can never exceed 1.0; a non-finite or out-of-range gain is ignored; the sample is acquired before markers are applied (closes the two-ring ordering race on I3).
+- **Fixtures.** flacenc 0.5.1 writes a non-conforming STREAMINFO minimum block size; test fixtures patch it (libFLAC files are unaffected). Codec fixtures come from `native/tests/fixtures/generate.sh`.
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.
@@ -296,6 +309,7 @@ Each step must pass `cargo fmt`/`clippy`/`test` and `flutter analyze`, and the a
 - **R3. AAC/M4A is not gapless** in symphonia 0.6.1 (no iTunSMPB or edit-list trimming). The plan is to read iTunSMPB with lofty in Phase 2 and trim in `decode/source.rs` in Phase 3.
 - **R4. No RT priority** for cpal's ALSA thread. This is mitigated by deep buffers; enable `realtime-dbus` (libdbus-1-dev and rtkit) only if the xrun counter shows a need.
 - **R5. Young major versions.** symphonia 0.6 and cpal 0.18 are recent, and most online examples target 0.5 and 0.15. Versions are pinned by the committed `Cargo.lock`, and upgrades are deliberate.
+- **R7. symphonia limits found in review:** chained Ogg streams stop at the first link (`ResetRequired` is not handled yet); VBR MP3 without a Xing/Info header is truncated by symphonia's length estimate (to report upstream); `total_frames` is only a hint for lossy files.
 - **R6. Out of Phase 1:**
   - Opus (needs libopus).
   - WASAPI exclusive mode.
