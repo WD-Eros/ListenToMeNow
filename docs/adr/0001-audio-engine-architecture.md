@@ -371,6 +371,22 @@ Deviations and findings from implementation and adversarial review:
   - A seek past the end skipped to the next track; pause and resume worked.
   - The next 48 kHz track was reported bit-perfect.
 
+## Implementation notes (step 8, 2026-12-11)
+- **Rust API.** `api/player.rs` validates the arguments (the Contracts limits), then queues a command for a lazily started `Engine` (`OnceLock`). `api/types.rs` mirrors the engine types for Dart.
+  - `output/system.rs` (`SystemDevices`) offers cpal devices, plus the `"null"` device in debug builds only. On Android it reports `DeviceUnavailable` until step 9.
+  - `frb_sink.rs` adapts `StreamSink` to `EventSink`. It sits outside `api/`, so the generator does not expose it.
+- **Codegen quirks (FRB 2.13).** The generator scans the whole crate. Internal types that share a name with an API type are marked `#[frb(ignore)]`, and unit structs must be written `struct X {}`.
+- **Dart side.** `features/player/` holds:
+  - `PlayerEngine`, an interface so tests can use a fake engine;
+  - `PlayerController`, a Riverpod `Notifier` over an immutable `PlayerViewState`. It subscribes on the first user action, so the engine never starts at app startup;
+  - `PlayerScreen`, with `file_selector` for picking files and `engineErrorText` mapping error kinds to ARB strings (fr, en).
+  - `AppColors.brandVioletDeep` (#5B3FD9) sits behind white text, because `brandViolet` gives only 4.4:1.
+- **Tests.**
+  - `test/features/player/player_screen_test.dart`: the controller against a fake engine, plus the French screen.
+  - `integration_test/player_test.dart`: a WAV written by Dart plays on the `"null"` device through FRB, with the expected event order. Argument validation is checked too.
+  - A Dart `StreamSubscription.cancel()` on the engine stream never completes, because the engine keeps its latest subscriber. Do not await it.
+- **Startup.** First frame rasterized in 130-139 ms (profile, 3 runs), against 106-137 ms in Phase 0: no change, since the engine is not started.
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.

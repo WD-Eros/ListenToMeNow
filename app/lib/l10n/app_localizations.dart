@@ -106,6 +106,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Audio engine {version}'**
   String engineVersion(String version);
+
+  /// No description provided for @playerOpenFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Open music files'**
+  String get playerOpenFiles;
+
+  /// No description provided for @playerAudioFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio files'**
+  String get playerAudioFiles;
+
+  /// No description provided for @playerEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose some music files to start listening.'**
+  String get playerEmpty;
+
+  /// No description provided for @playerPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get playerPlay;
+
+  /// No description provided for @playerPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get playerPause;
+
+  /// No description provided for @playerNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next track'**
+  String get playerNext;
+
+  /// No description provided for @playerPrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous track'**
+  String get playerPrevious;
+
+  /// No description provided for @playerVolume.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume'**
+  String get playerVolume;
+
+  /// No description provided for @playerLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading…'**
+  String get playerLoading;
+
+  /// No description provided for @playerTrackOf.
+  ///
+  /// In en, this message translates to:
+  /// **'Track {index} of {count}'**
+  String playerTrackOf(int index, int count);
+
+  /// No description provided for @outputDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct output'**
+  String get outputDirect;
+
+  /// No description provided for @outputShared.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared output'**
+  String get outputShared;
+
+  /// No description provided for @outputBitPerfect.
+  ///
+  /// In en, this message translates to:
+  /// **'Bit-perfect'**
+  String get outputBitPerfect;
+
+  /// No description provided for @outputResampled.
+  ///
+  /// In en, this message translates to:
+  /// **'Resampled'**
+  String get outputResampled;
+
+  /// No description provided for @outputDithered.
+  ///
+  /// In en, this message translates to:
+  /// **'Dithered'**
+  String get outputDithered;
+
+  /// No description provided for @outputDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} · {rate} kHz · {format}'**
+  String outputDetails(String device, String rate, String format);
+
+  /// No description provided for @trackDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'{codec} · {rate} kHz · {bits}'**
+  String trackDetails(String codec, String rate, String bits);
+
+  /// No description provided for @trackLossy.
+  ///
+  /// In en, this message translates to:
+  /// **'compressed'**
+  String get trackLossy;
+
+  /// No description provided for @trackBits.
+  ///
+  /// In en, this message translates to:
+  /// **'{bits} bits'**
+  String trackBits(int bits);
+
+  /// No description provided for @errorDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get errorDismiss;
+
+  /// No description provided for @errorInvalidArgument.
+  ///
+  /// In en, this message translates to:
+  /// **'This request could not be handled.'**
+  String get errorInvalidArgument;
+
+  /// No description provided for @errorFileNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'A file could not be found. It was skipped.'**
+  String get errorFileNotFound;
+
+  /// No description provided for @errorAccessDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'A file could not be read (access denied). It was skipped.'**
+  String get errorAccessDenied;
+
+  /// No description provided for @errorUnsupportedFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'A file\'s format is not supported. It was skipped.'**
+  String get errorUnsupportedFormat;
+
+  /// No description provided for @errorDecodeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'A file seems damaged. It was skipped.'**
+  String get errorDecodeFailed;
+
+  /// No description provided for @errorUnsupportedChannelLayout.
+  ///
+  /// In en, this message translates to:
+  /// **'A file has too many channels. It was skipped.'**
+  String get errorUnsupportedChannelLayout;
+
+  /// No description provided for @errorDeviceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The audio output is unavailable.'**
+  String get errorDeviceUnavailable;
+
+  /// No description provided for @errorDeviceBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'The chosen audio output is busy. The default output is used instead.'**
+  String get errorDeviceBusy;
+
+  /// No description provided for @errorEngineUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The audio engine stopped.'**
+  String get errorEngineUnavailable;
+
+  /// No description provided for @errorInternal.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong in the audio engine.'**
+  String get errorInternal;
 }
 
 class _AppLocalizationsDelegate

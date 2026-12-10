@@ -70,6 +70,7 @@ jobs:
           git diff --exit-code -- lib/src/rust ../native/src/frb_generated.rs
       - run: dart format --output=none --set-exit-if-changed lib integration_test
       - run: flutter analyze
+      - run: flutter test
       - run: flutter build linux --release
       - run: xvfb-run -a flutter test integration_test -d linux
 

@@ -96,3 +96,4 @@ Un lecteur de musique locale qui s'ouvre instantanément, qui respecte parfaitem
 |---|---|---|
 | 0 (fenêtre vide + appel Rust) | PC Ubuntu 24.04, 13th Gen Intel(R) Core(TM) i7-1355U, build profile | 106–137 ms (premier frame rasterisé, 3 mesures, `flutter run --profile --trace-startup`) |
 | 0 (fenêtre vide + appel Rust) | Redmi Note 11 Pro 5G (2022, Android 13), build profile | 378–412 ms (2 mesures à chaud) ; 1,14 s au tout premier lancement après installation. Pas encore mesuré sur un Android 2016–2017. |
+| 1, étape 8 (écran lecteur, Riverpod, moteur non démarré) | PC Ubuntu 24.04, 13th Gen Intel(R) Core(TM) i7-1355U, build profile | 130–139 ms (premier frame rasterisé, 3 mesures, `flutter run --profile --trace-startup`) : inchangé |

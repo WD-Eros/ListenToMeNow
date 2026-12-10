@@ -6,10 +6,21 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/app_colors.dart';
 import 'l10n/app_localizations.dart';
-import 'src/rust/api/engine.dart';
+import 'features/player/player_screen.dart';
+
+/// Every localization the app needs (also used by widget tests).
+const appLocalizationsDelegates = <LocalizationsDelegate<Object>>[
+  AppLocalizations.delegate,
+  GlobalMaterialLocalizations.delegate,
+  GlobalWidgetsLocalizations.delegate,
+  GlobalCupertinoLocalizations.delegate,
+];
 
 class ListenToMeNowApp extends StatelessWidget {
-  const ListenToMeNowApp({super.key});
+  const ListenToMeNowApp({super.key, this.locale});
+
+  /// Forces a language (tests); `null` follows the system.
+  final Locale? locale;
 
   @override
   Widget build(BuildContext context) {
@@ -25,41 +36,10 @@ class ListenToMeNowApp extends StatelessWidget {
           surface: AppColors.night,
         ),
       ),
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: appLocalizationsDelegates,
+      locale: locale,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: const _HomeScreen(),
-    );
-  }
-}
-
-/// Phase 0 placeholder screen: proves the Dart -> Rust call works.
-class _HomeScreen extends StatelessWidget {
-  const _HomeScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final textTheme = Theme.of(context).textTheme;
-    return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(l10n.appTitle, style: textTheme.headlineMedium),
-            const SizedBox(height: 8),
-            Text(
-              l10n.engineVersion(engineVersion()),
-              key: const Key('engineVersion'),
-              style: textTheme.bodyMedium,
-            ),
-          ],
-        ),
-      ),
+      home: const PlayerScreen(),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:listen_to_me_now/app.dart';
@@ -21,7 +22,7 @@ void main() {
   });
 
   testWidgets('home screen shows the engine version from Rust', (tester) async {
-    await tester.pumpWidget(const ListenToMeNowApp());
+    await tester.pumpWidget(const ProviderScope(child: ListenToMeNowApp()));
     await tester.pumpAndSettle();
     expect(find.textContaining(engineVersion()), findsOneWidget);
   });

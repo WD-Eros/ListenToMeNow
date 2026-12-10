@@ -1,10 +1,90 @@
 {
   "@@locale": "en",
   "appTitle": "Listen To Me Now",
-  "@appTitle": { "description": "Application name shown in the window title and home screen." },
+  "@appTitle": {
+    "description": "Application name shown in the window title and home screen."
+  },
   "engineVersion": "Audio engine {version}",
   "@engineVersion": {
     "description": "Shows the version reported by the Rust audio engine.",
-    "placeholders": { "version": { "type": "String", "example": "0.1.0" } }
-  }
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.1.0"
+      }
+    }
+  },
+  "playerOpenFiles": "Open music files",
+  "playerAudioFiles": "Audio files",
+  "playerEmpty": "Choose some music files to start listening.",
+  "playerPlay": "Play",
+  "playerPause": "Pause",
+  "playerNext": "Next track",
+  "playerPrevious": "Previous track",
+  "playerVolume": "Volume",
+  "playerLoading": "Loading…",
+  "playerTrackOf": "Track {index} of {count}",
+  "@playerTrackOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "outputDirect": "Direct output",
+  "outputShared": "Shared output",
+  "outputBitPerfect": "Bit-perfect",
+  "outputResampled": "Resampled",
+  "outputDithered": "Dithered",
+  "outputDetails": "{device} · {rate} kHz · {format}",
+  "@outputDetails": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "rate": {
+        "type": "String"
+      },
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "trackDetails": "{codec} · {rate} kHz · {bits}",
+  "@trackDetails": {
+    "placeholders": {
+      "codec": {
+        "type": "String"
+      },
+      "rate": {
+        "type": "String"
+      },
+      "bits": {
+        "type": "String"
+      }
+    }
+  },
+  "trackLossy": "compressed",
+  "trackBits": "{bits} bits",
+  "@trackBits": {
+    "placeholders": {
+      "bits": {
+        "type": "int"
+      }
+    }
+  },
+  "errorDismiss": "Dismiss",
+  "errorInvalidArgument": "This request could not be handled.",
+  "errorFileNotFound": "A file could not be found. It was skipped.",
+  "errorAccessDenied": "A file could not be read (access denied). It was skipped.",
+  "errorUnsupportedFormat": "A file's format is not supported. It was skipped.",
+  "errorDecodeFailed": "A file seems damaged. It was skipped.",
+  "errorUnsupportedChannelLayout": "A file has too many channels. It was skipped.",
+  "errorDeviceUnavailable": "The audio output is unavailable.",
+  "errorDeviceBusy": "The chosen audio output is busy. The default output is used instead.",
+  "errorEngineUnavailable": "The audio engine stopped.",
+  "errorInternal": "Something went wrong in the audio engine."
 }
