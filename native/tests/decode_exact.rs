@@ -224,3 +224,23 @@ fn track_source_can_move_to_the_decoder_thread() {
     fn assert_send<T: Send + 'static>() {}
     assert_send::<TrackSource>();
 }
+
+#[test]
+fn float_wav_has_no_integer_depth() {
+    // 32-bit float PCM must not pass as 32-bit integer: it is dithered on
+    // integer outputs and may exceed full scale.
+    let path = common::temp_path("float.wav");
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44_100,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    for i in 0..2_000 {
+        writer.write_sample((i as f32 / 2_000.0) - 0.5).unwrap();
+    }
+    writer.finalize().unwrap();
+    let source = TrackSource::open(&path).unwrap();
+    assert_eq!(source.format().bits_per_sample, None);
+}

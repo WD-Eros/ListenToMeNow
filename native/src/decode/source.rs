@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use symphonia::core::audio::sample::SampleFormat;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
@@ -35,7 +36,8 @@ pub struct SourceFormat {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Integer bit depth of lossless sources; `None` for lossy codecs.
+    /// Integer bit depth of lossless integer sources; `None` for lossy
+    /// codecs and floating-point PCM (both are dithered on integer outputs).
     pub bits_per_sample: Option<u32>,
     /// Length declared by the container. Exact for lossless sources; only a
     /// hint for lossy ones (e.g. MP3 without a Xing header).
@@ -88,6 +90,15 @@ fn probe(path: &Path) -> EngineResult<Box<dyn FormatReader>> {
 
 /// Bit depth of lossless sources. ALAC keeps it in its magic cookie only.
 fn lossless_bits(params: &AudioCodecParameters, codec: &str) -> Option<u32> {
+    // Float WAV (even WAVE_FORMAT_EXTENSIBLE) reports 32 "bits": not an
+    // integer depth, and its samples may exceed full scale.
+    let float = matches!(
+        params.sample_format,
+        Some(SampleFormat::F32 | SampleFormat::F64)
+    ) || codec.starts_with("pcm_f");
+    if float {
+        return None;
+    }
     params.bits_per_sample.or_else(|| {
         let cookie = params.extra_data.as_deref().filter(|_| codec == "alac")?;
         MagicCookie::read(cookie)

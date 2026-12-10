@@ -28,3 +28,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 # resample in real time (see docs/adr/0001, D2).
 [profile.dev.package."*"]
 opt-level = 3
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18.2"

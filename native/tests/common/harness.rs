@@ -173,7 +173,10 @@ impl<T: OutputSample + Copy> Harness<T> {
         }
         // Fewer than BLOCK frames are left before the marker.
         for frames in 0.. {
-            assert!(frames <= BLOCK, "End marker not reached after the buffered frames");
+            assert!(
+                frames <= BLOCK,
+                "End marker not reached after the buffered frames"
+            );
             let frame = out.pull(1);
             if shared.stream_end.load(Ordering::Acquire) != 0 {
                 break; // this frame is the silence after the marker

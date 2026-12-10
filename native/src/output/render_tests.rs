@@ -675,3 +675,37 @@ fn after_any_gain_ramp_unity_is_exactly_one_again() {
         }
     }
 }
+
+// --- cpal backend review (2026-12-06) ------------------------------------
+
+#[test]
+fn callbacks_before_the_first_data_neither_fade_nor_count_an_underrun() {
+    // A device stream starts before the decoder has filled the ring: the
+    // first audio must still come out bit-exact, without a fade-in.
+    let (mut w, mut r) = setup(1);
+    assert_eq!(render(&mut r, 16, 1), vec![0; 16]);
+    w.push_marker(segment(0, 1, 24));
+    let signal = ramp_signal(20, 1);
+    w.push_frames(&signal);
+    assert_eq!(render(&mut r, 20, 1), as_ints(&signal));
+    assert_eq!(r.input.shared.xruns.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn audio_returning_after_a_real_underrun_still_fades_in() {
+    let (mut w, mut r) = setup(1);
+    w.push_marker(segment(0, 1, 24));
+    w.push_frames(&ramp_signal(10, 1));
+    render(&mut r, 10, 1);
+    render(&mut r, 4, 1); // underrun
+    let signal = ramp_signal(10, 11);
+    w.push_frames(&signal);
+    let out = render(&mut r, 10, 1);
+    assert_ne!(
+        out[0],
+        as_ints(&signal)[0],
+        "first frame back must be faded"
+    );
+    assert_eq!(out[5..], as_ints(&signal)[5..], "full level after 5 frames");
+    assert_eq!(r.input.shared.xruns.load(Ordering::Relaxed), 1);
+}

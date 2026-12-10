@@ -160,10 +160,13 @@ impl<T: OutputSample> Renderer<T> {
         let ch = self.channels;
         let Ok(chunk) = self.input.samples.read_chunk(ch) else {
             if !self.starved {
+                // A real underrun: the audio that comes back fades in.
+                // Waiting for the first data (stream start, after a flush)
+                // is not one; a flush sets its own fade-in.
                 self.starved = true;
                 self.input.shared.xruns.fetch_add(1, Ordering::Relaxed);
+                self.ramp_pos = 0;
             }
-            self.ramp_pos = 0; // the audio that comes back fades in
             return false;
         };
         let (a, b) = chunk.as_slices();

@@ -68,6 +68,16 @@ impl Transport {
     }
 }
 
+/// Why a device stream stopped working (`SharedState::device_error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DeviceError {
+    /// Unplugged or otherwise gone.
+    Disconnected = 1,
+    /// Any other backend failure; the stream must be reopened.
+    Failed = 2,
+}
+
 /// Atomics shared by the three threads for one output stream.
 #[derive(Debug)]
 pub struct SharedState {
@@ -84,6 +94,9 @@ pub struct SharedState {
     pub stream_end: AtomicU8,
     pub xruns: AtomicU32,
     pub clipped: AtomicU32,
+    // Device error callback -> control.
+    /// 0 while the device works, else a `DeviceError` code.
+    pub device_error: AtomicU8,
 }
 
 impl Default for SharedState {
@@ -98,6 +111,7 @@ impl Default for SharedState {
             stream_end: AtomicU8::new(0),
             xruns: AtomicU32::new(0),
             clipped: AtomicU32::new(0),
+            device_error: AtomicU8::new(0),
         }
     }
 }

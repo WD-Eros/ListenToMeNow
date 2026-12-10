@@ -310,6 +310,23 @@ Deviations and findings from implementation and adversarial review:
 - **Negotiation types** live in `output/negotiate.rs` (re-exported from `output/mod.rs`). Mono plays as stereo only when the device has no mono configuration.
 - **Gapless verified**: FLAC split off the block grid is bit-exact through the renderer; mixed FLAC/WAV share a stream; a rate change opens a second stream and continues gaplessly in it; MP3 (LAME tag) and Vorbis pairs play back at exactly the original length, aligned to the frame.
 
+## Implementation notes (step 5, 2026-12-06)
+- **First sound.** `output/cpal_backend.rs` lists devices, maps cpal configs to `DeviceCaps` (I16, I32, F32 only: cpal's ALSA I24 is 4-byte S24_LE and our `I24` is not a cpal sample type), and builds one typed stream per plan with `Renderer<T>` moved into the data callback. Device errors are reported through `SharedState::device_error`. Dev CLI: `examples/play.rs` (`--list`, `--device`).
+- **The dev PC's ALC256 analog DAC only runs at 44.1 and 48 kHz** (codec node 0x02, `rates [0x60]`), although the codec's default PCM lists up to 192 kHz. Acceptance check (1) therefore uses 24-bit/48 kHz: measured on 2026-12-06, `hw_params` shows `format: S32_LE`, `rate: 48000 (48000/1)`, 0 underruns, 0 clipped samples, a two-file split played as exactly 288 000 frames, then a 44.1 kHz file reopened the device at 44 100 Hz.
+- **Review fixes.**
+  - cpal's recoverable errors (`Xrun`, `DeviceChanged`) are counted or ignored instead of stopping playback.
+  - `UnsupportedConfig`/`InvalidInput` map to `UnsupportedFormat` and `PermissionDenied` to `AccessDenied`.
+  - Devices are found by exact id before cpal's canonicalizing lookup.
+  - Numeric `CARD=<n>` aliases are not listed, because the index changes on USB replug.
+  - Waiting for the first data no longer fades in (the start of a stream is bit-exact from its first frame). Only a real underrun or a flush fades in.
+  - Float PCM (including WAVE_FORMAT_EXTENSIBLE float) has no integer depth, so it is never reported bit-perfect on an integer output.
+- **For step 7 (controller).**
+  - Fall back to the default device when `hw:` is busy at open or reopen.
+  - Retry with the next plan when the device rejects a negotiated combination (cpal's ALSA caps are a cartesian product, not checked combinations).
+  - Wait for the device buffer to play out before closing a stream (`CpalStream::device_buffer_frames`).
+  - Report bit-perfect per track, not per stream.
+- **Latency.** `BufferSize::Default` gives a 16 384-frame period (341 ms at 48 kHz) on this codec, so pause and seek take up to about 0.7 s to be heard. To revisit in step 7 (a fixed buffer within the device's range).
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.
