@@ -12,6 +12,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 flutter_rust_bridge = "=2.13.0"
 log = "0.4.35"
 rtrb = "0.4.1"
+rubato = "5.1.0"
 symphonia = { version = "0.6.1", features = ["mp3", "aac", "alac", "isomp4", "aiff"] }
 symphonia-common = "0.6.1"
 thiserror = "2.0.21"

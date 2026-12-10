@@ -13,6 +13,8 @@
 //! pushed instead and the controller is asked for a new stream.
 
 pub mod convert;
+pub mod resample;
+mod sink;
 pub mod source;
 mod worker;
 
@@ -60,19 +62,34 @@ pub enum DecoderCmd {
     NoNext {
         after: u16,
     },
-    /// Answer to `NeedStream { token }`: the stream to decode into.
+    /// Answer to `NeedStream { token }`: the stream to decode into, and
+    /// which source rates it takes (resampled when they differ from the
+    /// stream's rate).
     Attach {
         token: u16,
         writer: StreamWriter,
+        accepts: SourceRates,
     },
     Stop,
+}
+
+/// Source rates a stream takes. Tracks at other rates need a new stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceRates {
+    /// One source rate (desktop: the stream was opened for it, D4).
+    Only(u32),
+    /// Any rate, resampled to the stream rate (Android mixer rate, D4).
+    Any,
 }
 
 /// Events from the decoder thread, in the order things happened.
 #[derive(Debug)]
 pub enum DecoderEvent {
     /// A `Segment` marker for `token` was queued at stream frame `at`; it
-    /// starts at frame `start_frame` of the track.
+    /// starts at frame `start_frame` of the track. Units differ when the
+    /// stream is resampled: `at` and the playhead count stream (output-rate)
+    /// frames, `start_frame` counts track frames. Track position =
+    /// `start_frame + playhead_frames * track_rate / stream_rate`.
     SegmentQueued {
         token: u16,
         at: u64,

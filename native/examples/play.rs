@@ -12,12 +12,14 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle, SourceFormat};
+use rust_lib_listen_to_me_now::decode::{
+    DecoderCmd, DecoderEvent, DecoderHandle, SourceFormat, SourceRates,
+};
 use rust_lib_listen_to_me_now::output::cpal_backend::{
     list_output_devices, CpalStream, OutputDevice,
 };
 use rust_lib_listen_to_me_now::output::protocol::{stream_channel, EndReason, StreamWriter};
-use rust_lib_listen_to_me_now::output::{negotiate, DeviceCaps, OutputPlan};
+use rust_lib_listen_to_me_now::output::{negotiate, DeviceCaps, OutputPlan, RatePolicy};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -192,13 +194,12 @@ impl Player {
             return Ok(());
         };
         let plan = negotiate(&self.caps, &format)?;
-        if plan.resample || plan.sample_rate != format.sample_rate {
-            return Err(format!(
-                "{} Hz is not supported by this device; resampling arrives in step 6",
-                format.sample_rate
-            )
-            .into());
-        }
+        // Desktop: one stream per source rate (resampled only if the device
+        // lacks it). Mixer-rate devices take every rate (D4).
+        let accepts = match self.caps.policy {
+            RatePolicy::SourceRate => SourceRates::Only(format.sample_rate),
+            RatePolicy::MixerRate(_) => SourceRates::Any,
+        };
         let (writer, reader) = stream_channel(plan.sample_rate, plan.channels.into());
         let stream = self.device.open_stream(&plan, reader)?;
         println!(
@@ -209,12 +210,16 @@ impl Player {
         // `SegmentQueued` reads its plan.
         stream.play()?;
         self.stream = Some(stream);
-        self.attach(token, writer)?;
+        self.attach(token, writer, accepts)?;
         Ok(())
     }
 
-    fn attach(&self, token: u16, writer: StreamWriter) -> Result<()> {
-        self.decoder.send(DecoderCmd::Attach { token, writer })?;
+    fn attach(&self, token: u16, writer: StreamWriter, accepts: SourceRates) -> Result<()> {
+        self.decoder.send(DecoderCmd::Attach {
+            token,
+            writer,
+            accepts,
+        })?;
         Ok(())
     }
 

@@ -22,6 +22,10 @@ use symphonia_common::apple::audio::alac::MagicCookie;
 
 use crate::error::{EngineError, EngineErrorKind, EngineResult};
 
+/// Sample rates accepted from files. A corrupt header claiming 1 Hz or
+/// 4 GHz would otherwise reach the resampler, whose FFT size explodes.
+pub const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 4_000..=768_000;
+
 /// How many times a seek backs off when the container lands past the target.
 const SEEK_ATTEMPTS: u32 = 4;
 /// Lossy decoders (MDCT overlap, MP3 bit reservoir) need a few packets of
@@ -134,7 +138,8 @@ impl TrackSource {
         let format = SourceFormat {
             sample_rate: params
                 .sample_rate
-                .ok_or_else(|| unsupported("unknown sample rate"))?,
+                .filter(|rate| SAMPLE_RATES.contains(rate))
+                .ok_or_else(|| unsupported("missing or implausible sample rate"))?,
             channels: u16::try_from(channels).map_err(|_| unsupported("too many channels"))?,
             bits_per_sample: lossless_bits(params, &codec),
             total_frames: track.num_frames,

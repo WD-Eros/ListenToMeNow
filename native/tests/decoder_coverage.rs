@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use common::harness::{Harness, BLOCK};
 use common::{noise, temp_path, write_flac, Signal};
 use rust_lib_listen_to_me_now::decode::convert::ChannelMap;
-use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle, SourceFormat};
+use rust_lib_listen_to_me_now::decode::{
+    DecoderCmd, DecoderEvent, DecoderHandle, SourceFormat, SourceRates,
+};
 use rust_lib_listen_to_me_now::error::EngineErrorKind;
 use rust_lib_listen_to_me_now::output::null_backend::ManualOutput;
 use rust_lib_listen_to_me_now::output::protocol::{stream_channel, EndReason, StreamWriter};
@@ -31,6 +33,8 @@ struct Rig {
     out: ManualOutput<i16>,
     /// The stream for the first track, attached when it asks for one.
     first_stream: Option<StreamWriter>,
+    /// Rate of the stream being rendered (the source rate it accepts).
+    out_rate: u32,
     pub log: Vec<DecoderEvent>,
     pub rendered: Vec<i16>,
 }
@@ -46,6 +50,7 @@ impl Rig {
             ev,
             out,
             first_stream: Some(writer),
+            out_rate: rate,
             log: Vec::new(),
             rendered: Vec::new(),
         }
@@ -62,7 +67,12 @@ impl Rig {
                 "first NeedStream",
                 |e| matches!(e, DecoderEvent::NeedStream { token: t, .. } if *t == token),
             );
-            self.send(DecoderCmd::Attach { token, writer });
+            let accepts = SourceRates::Only(self.out_rate);
+            self.send(DecoderCmd::Attach {
+                token,
+                writer,
+                accepts,
+            });
         }
     }
 
@@ -71,7 +81,13 @@ impl Rig {
         let (writer, reader) = stream_channel(rate, channels);
         self.out = ManualOutput::new(reader, rate);
         self.rendered.clear();
-        self.send(DecoderCmd::Attach { token, writer });
+        self.out_rate = rate;
+        let accepts = SourceRates::Only(rate);
+        self.send(DecoderCmd::Attach {
+            token,
+            writer,
+            accepts,
+        });
     }
 
     fn send(&self, cmd: DecoderCmd) {
@@ -111,6 +127,39 @@ impl Rig {
         }
     }
 
+    /// (stale, playable) buffered frames: stale ones sit below a pending
+    /// flush point and will be dropped.
+    fn buffered_split(&self) -> (usize, usize) {
+        let shared = self.out.shared();
+        let read = shared.read_pos.load(Ordering::Acquire);
+        let flush = shared.flush_to.load(Ordering::Acquire);
+        let stale = flush.saturating_sub(read) as usize;
+        (stale, self.out.buffered_frames().saturating_sub(stale))
+    }
+
+    /// Renders like a device that is never late. During a flush it renders
+    /// one frame at a time once new audio follows the stale frames, so the
+    /// renderer is not starved into silence while the decoder refills (that
+    /// would shift the output). A ring full of stale audio leaves no room
+    /// for the decoder: after a short wait it renders anyway, which frees a
+    /// slot while the fade-out consumes the old track.
+    fn pull_when_ready(&mut self, stale_wait: &mut u32) {
+        let (stale, playable) = self.buffered_split();
+        if stale > 0 {
+            if playable > 0 || *stale_wait >= 50 {
+                self.pull(1);
+                *stale_wait = 0;
+            } else {
+                *stale_wait += 1;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        } else if playable >= BLOCK {
+            self.pull(BLOCK);
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn pull(&mut self, frames: usize) {
         let block = self.out.pull(frames);
         self.rendered.extend(block);
@@ -140,6 +189,7 @@ impl Rig {
         if let (true, Some(after)) = (answer_nonext, last_need_next) {
             self.send(DecoderCmd::NoNext { after });
         }
+        let mut stale_wait = 0;
         while !ended {
             assert!(Instant::now() < deadline, "never ended: {:?}", self.log);
             while let Ok(e) = self.ev.try_recv() {
@@ -149,11 +199,7 @@ impl Rig {
                 ended |= end(&e);
                 self.log.push(e);
             }
-            if self.out.buffered_frames() >= BLOCK {
-                self.pull(BLOCK);
-            } else {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            self.pull_when_ready(&mut stale_wait);
         }
         while self.out.buffered_frames() >= BLOCK {
             self.pull(BLOCK);

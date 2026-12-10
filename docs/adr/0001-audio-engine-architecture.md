@@ -327,6 +327,20 @@ Deviations and findings from implementation and adversarial review:
   - Report bit-perfect per track, not per stream.
 - **Latency.** `BufferSize::Default` gives a 16 384-frame period (341 ms at 48 kHz) on this codec, so pause and seek take up to about 0.7 s to be heard. To revisit in step 7 (a fixed buffer within the device's range).
 
+## Implementation notes (step 6, 2026-12-10)
+- **`decode/resample.rs`.** `StreamResampler` wraps rubato `Fft<f64>` (4096-frame blocks, BlackmanHarris2, `FixedSync::Input`). The delay is trimmed, so output frame k is input time `k * Rs / Ro`. `finish` produces exactly `round(n_in * Ro / Rs)` frames. Input is gathered into fixed blocks whatever the packet sizes, so consecutive tracks are bit-identical to their concatenation.
+- **Measured quality (f64 path).** 218-222 dB SNR on a 1 kHz sine for 44.1<->48, 96->48 and 44.1->96 kHz, and -214 dB of aliasing residue for a 30 kHz tone taken from 96 to 44.1 kHz. The tests hold floors of 200 dB.
+- **`decode/sink.rs`** (split out of the worker). It owns the stream's producer, pending markers, queued output and the resampler. A marker is pushed only once `write_pos` reaches its `at`, and frames are pushed up to the next marker, never past it. Track boundaries inside a resampled stream fall at `round(fed * Ro / Rs)`, so a future marker never sits in the ring where a flush could leave it stale.
+- **`Attach { accepts: SourceRates }`.** `Only(Rs)` on desktop: the stream serves one source rate, resampled if the device lacks it, and another rate needs a new stream. `Any` under MixerRate: every rate shares the stream; a rate change finishes the old resampler exactly, and a track at the stream rate passes untouched.
+- **Headroom.** A band-limited resampler overshoots full-scale content (Gibbs). The renderer clips at full scale and counts it (`clipped`). Tests use signals 12 dB below full scale, as music normally is.
+- **Review fixes.**
+  - A corrupt header claiming 1 Hz made rubato allocate gigabytes and abort the process. Files must now declare 4-768 kHz (`SAMPLE_RATES`), and `StreamResampler::new` refuses rate pairs whose output FFT exceeds 2^20 frames. Either case gives `UnsupportedFormat`, and the track is skipped.
+  - `queue_end` queues the End even if the resampler flush fails, so the controller always sees the stream end.
+- **Units for the controller (step 7).** `SegmentQueued.at` and the playhead count stream frames, while `start_frame` counts track frames. Track position = `start_frame + (playhead - at) * Rs / Ro`.
+- **Known limit: answer `NeedNext` promptly.** While a resampled track waits for that answer, its last partial block (up to about 170 ms at 44.1 to 48 kHz) stays in the resampler, so the next same-rate track can continue it bit-exactly. `NeedNext` is sent when a track starts, so only tracks shorter than the controller's answer time are affected.
+- **Test rig fix.** `decoder_coverage` rendered stale audio during a flush, starving the renderer into silence. This made one test flaky. It now renders frame by frame until new audio follows the flush point.
+- **Verified on the dev PC.** A 24-bit/96 kHz pair played on the 48 kHz-only ALC256: `S32_LE` at 48 000 Hz, exactly 288 000 frames, 0 underruns, 0 clipped; reported not bit-perfect. A native 48 kHz file that follows is reported bit-perfect.
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.

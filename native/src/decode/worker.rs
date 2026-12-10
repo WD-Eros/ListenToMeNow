@@ -1,24 +1,18 @@
-//! The decoder thread loop (ADR-0001, D1, D5, D6). See `decode/mod.rs` for
-//! the command and event protocol.
-//!
-//! Ordering rules:
-//! - markers are pushed before the frames they precede, and never before
-//!   frames already queued: `markers` is drained first, then `mapped`, and
-//!   only then is the next packet decoded;
-//! - after a flush, the first marker is a `Segment` (a `NO_TRACK`
-//!   placeholder if the stream ends there), because the renderer discards
-//!   everything up to the first `Segment` at or after the flush point.
+//! The decoder thread loop (ADR-0001, D1, D5, D6): which track plays,
+//! what follows it, and when a new stream is needed. See `decode/mod.rs`
+//! for the command and event protocol, and `sink.rs` for how audio and
+//! markers reach the stream.
 
-use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
 use super::convert::ChannelMap;
-use super::source::{SourceFormat, TrackSource};
-use super::{DecoderCmd, DecoderEvent, NO_TRACK};
+use super::sink::{Push, Sink};
+use super::source::TrackSource;
+use super::{DecoderCmd, DecoderEvent, SourceRates};
 use crate::error::{EngineError, EngineErrorKind, EngineResult};
-use crate::output::protocol::{EndReason, Marker, StreamWriter, MAX_CHANNELS};
+use crate::output::protocol::{EndReason, StreamWriter, MAX_CHANNELS};
 
 /// How long the loop sleeps when it cannot make progress (ring full,
 /// waiting for an answer). Commands wake it immediately.
@@ -62,33 +56,25 @@ enum Next {
 
 pub(super) struct Worker {
     events: Sender<DecoderEvent>,
-    writer: Option<StreamWriter>,
+    sink: Option<Sink>,
     current: Option<Current>,
     next: Next,
     /// A track that must start in a new stream (answer to `NeedStream`).
     waiting: Option<Track>,
-    /// Markers not yet accepted by the marker ring.
-    markers: VecDeque<Marker>,
-    /// A flush was requested and no `Segment` has been queued since.
-    flushed: bool,
     decoded: Vec<f64>,
     mapped: Vec<f64>,
-    mapped_pos: usize,
 }
 
 impl Worker {
     pub(super) fn new(events: Sender<DecoderEvent>) -> Self {
         Self {
             events,
-            writer: None,
+            sink: None,
             current: None,
             next: Next::Nothing,
             waiting: None,
-            markers: VecDeque::new(),
-            flushed: false,
             decoded: Vec::new(),
             mapped: Vec::new(),
-            mapped_pos: 0,
         }
     }
 
@@ -127,9 +113,11 @@ impl Worker {
                 self.set_next(token, &path);
             }
             DecoderCmd::NoNext { after } if self.awaits_next(after) => self.set_no_next(),
-            DecoderCmd::Attach { token, writer } if self.awaits_stream(token) => {
-                self.attach(writer);
-            }
+            DecoderCmd::Attach {
+                token,
+                writer,
+                accepts,
+            } if self.awaits_stream(token) => self.attach(writer, accepts),
             stale => log::debug!("stale decoder command ignored: {stale:?}"),
         }
     }
@@ -142,38 +130,33 @@ impl Worker {
         self.waiting.as_ref().is_some_and(|t| t.token == token)
     }
 
-    /// Pushes queued markers, then queued frames, then decodes one packet.
-    /// Returns false when nothing could be done (idle or ring full).
+    /// Pushes queued markers and audio, or decodes one packet when all of
+    /// it is in the rings. Returns false when nothing could be done.
     fn fill_step(&mut self) -> bool {
-        let Some(writer) = self.writer.as_mut() else {
+        let Some(sink) = self.sink.as_mut() else {
             return false;
         };
-        while let Some(&marker) = self.markers.front() {
-            if !writer.push_marker(marker) {
-                return false;
-            }
-            self.markers.pop_front();
-            if let Marker::End { at, reason } = marker {
-                // Sent once the marker is in the ring: every frame before
-                // it is there too, so the stream can be drained.
-                emit(&self.events, DecoderEvent::Ended { at, reason });
-            }
-        }
-        if self.mapped_pos < self.mapped.len() {
-            let pushed = writer.push_frames(&self.mapped[self.mapped_pos..]);
-            self.mapped_pos += pushed * writer.channels();
-            return pushed > 0;
+        match sink.push_step(&self.events) {
+            Push::Progress => return true,
+            Push::Blocked => return false,
+            Push::NeedInput => {}
         }
         let Some(current) = self.current.as_mut() else {
             return false;
         };
         self.decoded.clear();
-        match current.track.source.read_into(&mut self.decoded) {
-            Ok(0) => self.track_finished(),
+        let result = current.track.source.read_into(&mut self.decoded);
+        let outcome = match result {
+            Ok(0) => Ok(false),
             Ok(_) => {
                 current.map.apply(&mut self.decoded, &mut self.mapped);
-                self.mapped_pos = 0;
+                sink.write(&self.mapped).map(|()| true)
             }
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(true) => {}
+            Ok(false) => self.track_finished(),
             Err(error) => {
                 let token = current.track.token;
                 self.emit(DecoderEvent::TrackFailed { token, error });
@@ -220,8 +203,10 @@ impl Worker {
         let Some(mut current) = self.current.take() else {
             return;
         };
+        let rate = current.track.source.format().sample_rate;
         let result = current.track.source.seek_to_frame(frame);
         self.discard_buffered();
+        let result = result.and_then(|()| self.begin_track(rate));
         match result {
             Ok(()) => {
                 current.track.token = token;
@@ -263,13 +248,9 @@ impl Worker {
         }
     }
 
-    fn attach(&mut self, writer: StreamWriter) {
+    fn attach(&mut self, writer: StreamWriter, accepts: SourceRates) {
         // Whatever was queued for the old stream no longer applies.
-        self.markers.clear();
-        self.mapped.clear();
-        self.mapped_pos = 0;
-        self.flushed = false;
-        self.writer = Some(writer);
+        self.sink = Some(Sink::new(writer, accepts));
         if let Some(track) = self.waiting.take() {
             self.start(track);
         }
@@ -286,12 +267,9 @@ impl Worker {
             );
             return self.skip_failed(track.token, error);
         }
-        let map = self.writer.as_ref().and_then(|w| fits(w, format));
+        let map = self.sink.as_ref().and_then(|sink| sink.fits(format));
         let Some(map) = map else {
-            if let Some(writer) = self.writer.as_ref() {
-                let at = writer.write_pos();
-                self.queue_end(at, EndReason::Reconfigure);
-            }
+            self.queue_end(EndReason::Reconfigure);
             let format = format.clone();
             self.emit(DecoderEvent::NeedStream {
                 token: track.token,
@@ -301,6 +279,9 @@ impl Worker {
             self.waiting = Some(track);
             return;
         };
+        if let Err(error) = self.begin_track(format.sample_rate) {
+            return self.skip_failed(track.token, error);
+        }
         self.queue_segment(&track);
         self.ask_next(track.token);
         self.current = Some(Current { track, map });
@@ -329,31 +310,29 @@ impl Worker {
 
     fn end_queue(&mut self) {
         self.next = Next::Nothing;
-        match self.writer.as_ref() {
-            Some(writer) => {
-                let at = writer.write_pos();
-                self.queue_end(at, EndReason::EndOfQueue);
-            }
-            None => self.emit(DecoderEvent::Ended {
+        if self.sink.is_some() {
+            self.queue_end(EndReason::EndOfQueue);
+        } else {
+            self.emit(DecoderEvent::Ended {
                 at: 0,
                 reason: EndReason::EndOfQueue,
-            }),
+            });
+        }
+    }
+
+    fn begin_track(&mut self, rate: u32) -> EngineResult<()> {
+        match self.sink.as_mut() {
+            Some(sink) => sink.begin_track(rate),
+            None => Ok(()),
         }
     }
 
     fn queue_segment(&mut self, track: &Track) {
-        let Some(writer) = self.writer.as_ref() else {
+        let Some(sink) = self.sink.as_mut() else {
             return;
         };
-        let at = writer.write_pos();
         let format = track.source.format();
-        self.markers.push_back(Marker::Segment {
-            at,
-            token: track.token,
-            source_bits: format.bits_per_sample.and_then(|b| u8::try_from(b).ok()),
-            resampling: false,
-        });
-        self.flushed = false;
+        let at = sink.queue_segment(track.token, format);
         self.emit(DecoderEvent::SegmentQueued {
             token: track.token,
             at,
@@ -362,30 +341,21 @@ impl Worker {
         });
     }
 
-    fn queue_end(&mut self, at: u64, reason: EndReason) {
-        if self.flushed {
-            // Without a Segment first, the renderer would discard this End.
-            self.markers.push_back(Marker::Segment {
-                at,
-                token: NO_TRACK,
-                source_bits: None,
-                resampling: false,
-            });
-            self.flushed = false;
+    fn queue_end(&mut self, reason: EndReason) {
+        if let Some(sink) = self.sink.as_mut() {
+            if let Err(error) = sink.queue_end(reason) {
+                // Only the resampler's flush can fail; the tail is lost.
+                log::error!("stream end: {error}");
+            }
         }
-        self.markers.push_back(Marker::End { at, reason });
     }
 
-    /// Drops everything not yet rendered: buffered frames, pending markers,
-    /// and (through `flush_to`) what is already in the ring.
+    /// Drops everything not yet rendered: queued frames and markers, and
+    /// (through `flush_to`) what is already in the ring.
     fn discard_buffered(&mut self) {
-        if let Some(writer) = self.writer.as_ref() {
-            writer.request_flush();
-            self.flushed = true;
+        if let Some(sink) = self.sink.as_mut() {
+            sink.flush();
         }
-        self.markers.clear();
-        self.mapped.clear();
-        self.mapped_pos = 0;
     }
 
     fn emit(&self, event: DecoderEvent) {
@@ -405,13 +375,4 @@ fn open_at(path: &Path, start_frame: u64) -> EngineResult<TrackSource> {
         source.seek_to_frame(start_frame)?;
     }
     Ok(source)
-}
-
-/// The channel map that plays `format` in `writer`'s stream, if it fits.
-/// Until resampling lands (step 6), the rates must match exactly.
-fn fits(writer: &StreamWriter, format: &SourceFormat) -> Option<ChannelMap> {
-    if format.sample_rate != writer.sample_rate() {
-        return None;
-    }
-    ChannelMap::between(format.channels, u16::try_from(writer.channels()).ok()?)
 }

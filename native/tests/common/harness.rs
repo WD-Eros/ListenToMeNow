@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle};
+use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle, SourceRates};
 use rust_lib_listen_to_me_now::error::EngineErrorKind;
 use rust_lib_listen_to_me_now::output::null_backend::ManualOutput;
 use rust_lib_listen_to_me_now::output::protocol::{stream_channel, unpack_playhead, EndReason};
@@ -24,6 +24,8 @@ pub struct Harness<T: OutputSample> {
     events: Receiver<DecoderEvent>,
     paths: Vec<PathBuf>,
     stream_channels: fn(u16) -> u16,
+    /// Source rate -> (stream rate, rates the stream accepts).
+    stream_rate: fn(u32) -> (u32, SourceRates),
     out: Option<ManualOutput<T>>,
     /// Interleaved output of the current stream, as rendered.
     pub rendered: Vec<T>,
@@ -37,13 +39,25 @@ pub struct Harness<T: OutputSample> {
     end_of_queue: bool,
     /// (rate, channels) of the stream requested by `NeedStream`, opened
     /// once the old stream's End marker is in its ring.
-    requested: Option<(u16, u32, u16)>,
+    requested: Option<(u16, u32, u16, SourceRates)>,
 }
 
 impl<T: OutputSample + Copy> Harness<T> {
     /// Starts track 0. `stream_channels` maps a source channel count to the
     /// stream's (the device's) channel count.
     pub fn start(paths: Vec<PathBuf>, stream_channels: fn(u16) -> u16) -> Self {
+        Self::start_with(paths, stream_channels, |rate| {
+            (rate, SourceRates::Only(rate))
+        })
+    }
+
+    /// Like `start`, with the stream rate chosen by `stream_rate` (a
+    /// different rate means the decoder resamples).
+    pub fn start_with(
+        paths: Vec<PathBuf>,
+        stream_channels: fn(u16) -> u16,
+        stream_rate: fn(u32) -> (u32, SourceRates),
+    ) -> Self {
         let (tx, events) = mpsc::channel();
         let decoder = DecoderHandle::spawn(tx).expect("spawn decoder");
         let harness = Self {
@@ -51,6 +65,7 @@ impl<T: OutputSample + Copy> Harness<T> {
             events,
             paths,
             stream_channels,
+            stream_rate,
             out: None,
             rendered: Vec::new(),
             streams: Vec::new(),
@@ -129,7 +144,8 @@ impl<T: OutputSample + Copy> Harness<T> {
             }
             DecoderEvent::NeedStream { token, format } => {
                 let channels = (self.stream_channels)(format.channels);
-                self.requested = Some((token, format.sample_rate, channels));
+                let (rate, accepts) = (self.stream_rate)(format.sample_rate);
+                self.requested = Some((token, rate, channels, accepts));
                 if self.out.is_none() {
                     self.open_stream();
                 }
@@ -154,10 +170,14 @@ impl<T: OutputSample + Copy> Harness<T> {
     }
 
     fn open_stream(&mut self) {
-        let (token, rate, channels) = self.requested.take().expect("a requested stream");
+        let (token, rate, channels, accepts) = self.requested.take().expect("a requested stream");
         let (writer, reader) = stream_channel(rate, channels.into());
         self.out = Some(ManualOutput::new(reader, rate));
-        self.send(DecoderCmd::Attach { token, writer });
+        self.send(DecoderCmd::Attach {
+            token,
+            writer,
+            accepts,
+        });
     }
 
     /// Renders the rest of the current stream, whose End marker is already

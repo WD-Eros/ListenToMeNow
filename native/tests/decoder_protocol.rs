@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use common::{noise, temp_path, write_flac, write_wav};
-use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle};
+use rust_lib_listen_to_me_now::decode::{DecoderCmd, DecoderEvent, DecoderHandle, SourceRates};
 use rust_lib_listen_to_me_now::error::EngineErrorKind;
 use rust_lib_listen_to_me_now::output::null_backend::ManualOutput;
 use rust_lib_listen_to_me_now::output::protocol::{stream_channel, unpack_playhead, EndReason};
@@ -63,7 +63,11 @@ impl Session {
         let (writer, reader) = stream_channel(44_100, 2);
         let mut out = ManualOutput::new(reader, 44_100);
         decoder
-            .send(DecoderCmd::Attach { token: 0, writer })
+            .send(DecoderCmd::Attach {
+                token: 0,
+                writer,
+                accepts: SourceRates::Only(44_100),
+            })
             .unwrap();
         wait_for(&events, |e| {
             matches!(e, DecoderEvent::NeedNext { after: 0 })
@@ -159,7 +163,11 @@ fn a_stale_attach_does_not_move_the_playing_track() {
         matches!(e, DecoderEvent::SegmentQueued { token: 2, .. })
     });
     let (writer, _reader) = stream_channel(48_000, 2);
-    s.send(DecoderCmd::Attach { token: 1, writer });
+    s.send(DecoderCmd::Attach {
+        token: 1,
+        writer,
+        accepts: SourceRates::Only(48_000),
+    });
     let later = quiet_for(&s.events, 200);
     assert!(
         !later.iter().any(|e| matches!(
