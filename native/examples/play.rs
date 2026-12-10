@@ -1,25 +1,20 @@
-//! Dev CLI: plays files back to back on a real device (ADR-0001, step 5).
+//! Dev CLI: plays files through the engine on a real device (ADR-0001,
+//! steps 5 and 7).
 //!
 //!   cargo run --release --example play -- --list
 //!   cargo run --release --example play -- [--device hw:CARD=PCH,DEV=0] a.flac b.flac
 //!
-//! It answers the decoder thread the way the engine's controller will
-//! (step 7): one device stream per output plan, gapless within a stream,
-//! the old stream drained before a new one is opened.
+//! While playing, type a command and Enter:
+//!   p  pause / play     n  next     b  previous     s 42  seek to 42 s
+//!   v 0.5  volume       x  stop     q  quit
 
+use std::io::BufRead;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rust_lib_listen_to_me_now::decode::{
-    DecoderCmd, DecoderEvent, DecoderHandle, SourceFormat, SourceRates,
-};
-use rust_lib_listen_to_me_now::output::cpal_backend::{
-    list_output_devices, CpalStream, OutputDevice,
-};
-use rust_lib_listen_to_me_now::output::protocol::{stream_channel, EndReason, StreamWriter};
-use rust_lib_listen_to_me_now::output::{negotiate, DeviceCaps, OutputPlan, RatePolicy};
+use rust_lib_listen_to_me_now::engine::{Command, Engine, EngineEvent, PlaybackState};
+use rust_lib_listen_to_me_now::output::cpal_backend::{list_output_devices, CpalProvider};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -58,221 +53,106 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let device = OutputDevice::open(args.device.as_deref())?;
-    let caps = device.caps()?;
-    println!(
-        "device: {} [{}] {:?}",
-        device.info().name,
-        device.info().id,
-        caps.class
-    );
-    if std::env::var_os("PLAY_SHOW_CAPS").is_some() {
-        for c in &caps.configs {
-            let (ch, lo, hi, f) = (c.channels, c.min_rate, c.max_rate, c.format);
-            println!("  caps: {ch} ch, {lo}-{hi} Hz, {f:?}");
-        }
+    let engine = Engine::start(Box::new(CpalProvider {}))?;
+    let (tx, events) = mpsc::channel();
+    engine.send(Command::Subscribe(Box::new(tx)))?;
+    if args.device.is_some() {
+        engine.send(Command::SetOutputDevice(args.device))?;
     }
-    Player::new(device, caps, args.files)?.run()
-}
-
-struct Player {
-    // Dropped first: the device stream closes before the decoder (and the
-    // ring's producer side) goes away.
-    stream: Option<CpalStream>,
-    device: OutputDevice,
-    caps: DeviceCaps,
-    files: Vec<PathBuf>,
-    decoder: DecoderHandle,
-    events: mpsc::Receiver<DecoderEvent>,
-    /// The stream requested by `NeedStream`, opened once the old one drained.
-    pending: Option<(u16, SourceFormat)>,
-}
-
-impl Player {
-    fn new(device: OutputDevice, caps: DeviceCaps, files: Vec<PathBuf>) -> Result<Self> {
-        let (tx, events) = mpsc::channel();
-        let decoder = DecoderHandle::spawn(tx)?;
-        decoder.send(DecoderCmd::Play {
-            token: 0,
-            path: files[0].clone(),
-            start_frame: 0,
-        })?;
-        Ok(Self {
-            device,
-            caps,
-            files,
-            decoder,
-            events,
-            stream: None,
-            pending: None,
-        })
-    }
-
-    fn run(mut self) -> Result<()> {
-        loop {
-            match self.events.recv_timeout(Duration::from_millis(200)) {
-                Ok(event) => {
-                    if self.on_event(event)? {
-                        break;
-                    }
+    engine.send(Command::SetQueue {
+        paths: args.files,
+        start_index: 0,
+        autoplay: true,
+    })?;
+    let commands = spawn_stdin_reader();
+    let mut paused = false;
+    loop {
+        match events.recv_timeout(Duration::from_millis(50)) {
+            Ok(EngineEvent::QueueEnded) => {
+                println!("queue ended");
+                break;
+            }
+            Ok(event) => {
+                if let EngineEvent::StateChanged { state } = event {
+                    paused = state == PlaybackState::Paused;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err("decoder stopped".into()),
+                print_event(&event);
             }
-            self.check_device()?;
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err("engine stopped".into()),
         }
-        if let Some(stream) = self.stream.take() {
-            wait_drained(&stream)?;
-            report(&stream);
-        }
-        Ok(())
-    }
-
-    /// Returns true once the queue has ended.
-    fn on_event(&mut self, event: DecoderEvent) -> Result<bool> {
-        match event {
-            DecoderEvent::NeedNext { after } => {
-                let next = usize::from(after) + 1;
-                let cmd = match self.files.get(next) {
-                    Some(path) => DecoderCmd::SetNext {
-                        after,
-                        token: u16::try_from(next)?,
-                        path: path.clone(),
-                    },
-                    None => DecoderCmd::NoNext { after },
-                };
-                self.decoder.send(cmd)?;
-            }
-            DecoderEvent::NeedStream { token, format } => {
-                self.pending = Some((token, format));
-                if self.stream.is_none() {
-                    self.open_pending()?;
-                }
-            }
-            DecoderEvent::Ended {
-                reason: EndReason::Reconfigure,
-                ..
-            } => {
-                if let Some(old) = self.stream.take() {
-                    wait_drained(&old)?;
-                    report(&old);
-                }
-                self.open_pending()?;
-            }
-            DecoderEvent::Ended {
-                reason: EndReason::EndOfQueue,
-                ..
-            } => return Ok(true),
-            DecoderEvent::SegmentQueued { token, format, .. } => {
-                let name = self.files[usize::from(token)].display();
-                // Per track: tracks of different depths share a stream.
-                let bit_perfect = self
-                    .stream
-                    .as_ref()
-                    .is_some_and(|s| is_bit_perfect(s.plan(), &format));
-                println!(
-                    "track {token}: {name} ({} {} Hz, {} ch, {}){}",
-                    format.codec,
-                    format.sample_rate,
-                    format.channels,
-                    format
-                        .bits_per_sample
-                        .map_or("lossy or float".into(), |b| format!("{b} bits")),
-                    if bit_perfect { ", bit-perfect" } else { "" },
-                );
-            }
-            DecoderEvent::TrackFailed { token, error } => {
-                eprintln!("track {token} skipped: {error}");
-            }
-            DecoderEvent::SeekIgnored { .. } => {}
-        }
-        Ok(false)
-    }
-
-    fn open_pending(&mut self) -> Result<()> {
-        let Some((token, format)) = self.pending.take() else {
-            return Ok(());
-        };
-        let plan = negotiate(&self.caps, &format)?;
-        // Desktop: one stream per source rate (resampled only if the device
-        // lacks it). Mixer-rate devices take every rate (D4).
-        let accepts = match self.caps.policy {
-            RatePolicy::SourceRate => SourceRates::Only(format.sample_rate),
-            RatePolicy::MixerRate(_) => SourceRates::Any,
-        };
-        let (writer, reader) = stream_channel(plan.sample_rate, plan.channels.into());
-        let stream = self.device.open_stream(&plan, reader)?;
-        println!(
-            "stream: {} Hz, {} ch, {:?}, {:?}",
-            plan.sample_rate, plan.channels, plan.format, plan.class
-        );
-        // Store the stream before attaching: the track line printed on
-        // `SegmentQueued` reads its plan.
-        stream.play()?;
-        self.stream = Some(stream);
-        self.attach(token, writer, accepts)?;
-        Ok(())
-    }
-
-    fn attach(&self, token: u16, writer: StreamWriter, accepts: SourceRates) -> Result<()> {
-        self.decoder.send(DecoderCmd::Attach {
-            token,
-            writer,
-            accepts,
-        })?;
-        Ok(())
-    }
-
-    fn check_device(&self) -> Result<()> {
-        if let Some(stream) = &self.stream {
-            let code = stream.shared().device_error.load(Ordering::Acquire);
-            if code != 0 {
-                return Err(format!("device error (code {code})").into());
+        while let Ok(line) = commands.try_recv() {
+            match parse_command(&line, paused) {
+                Some(None) => return Ok(()),
+                Some(Some(command)) => engine.send(command)?,
+                None => eprintln!("? p n b s <sec> v <0-1> x q"),
             }
         }
-        Ok(())
     }
-}
-
-/// Waits until the callback has rendered the stream's End marker, then for
-/// the device buffer to play out, so the end of the track is heard.
-fn wait_drained(stream: &CpalStream) -> Result<()> {
-    let shared = stream.shared();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while shared.stream_end.load(Ordering::Acquire) == 0 {
-        let code = shared.device_error.load(Ordering::Acquire);
-        if code != 0 {
-            return Err(format!("device error (code {code}) while draining").into());
-        }
-        if Instant::now() > deadline {
-            return Err("stream never drained".into());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let rate = u64::from(stream.plan().sample_rate);
-    let buffered = u64::from(stream.device_buffer_frames().unwrap_or(0));
-    // Two device buffers (ALSA keeps up to buffer_size queued) plus margin.
-    std::thread::sleep(Duration::from_millis(2 * buffered * 1000 / rate + 100));
     Ok(())
 }
 
-/// The path is transparent and the track's samples fit the format exactly
-/// (no dither at unity gain).
-fn is_bit_perfect(plan: &OutputPlan, format: &SourceFormat) -> bool {
-    let depth_fits = match (plan.format.int_bits(), format.bits_per_sample) {
-        (Some(q), Some(n)) => n <= q,
-        (None, Some(n)) => n <= 24, // f32 holds 24-bit integers exactly
-        (_, None) => false,         // lossy or float: dithered or converted
+/// `Some(None)` quits.
+fn parse_command(line: &str, paused: bool) -> Option<Option<Command>> {
+    let mut words = line.split_whitespace();
+    let command = match (words.next()?, words.next()) {
+        ("q", _) => return Some(None),
+        ("p", _) if paused => Command::Play,
+        ("p", _) => Command::Pause,
+        ("n", _) => Command::SkipNext,
+        ("b", _) => Command::SkipPrevious,
+        ("x", _) => Command::Stop,
+        ("s", Some(sec)) => Command::Seek {
+            position_ms: (sec.parse::<f64>().ok()?.max(0.0) * 1000.0) as u32,
+        },
+        ("v", Some(gain)) => Command::SetVolume(gain.parse::<f64>().ok()?.clamp(0.0, 1.0)),
+        _ => return None,
     };
-    plan.transparent_path() && depth_fits && format.sample_rate == plan.sample_rate
+    Some(Some(command))
 }
 
-fn report(stream: &CpalStream) {
-    let shared = stream.shared();
-    println!(
-        "stream closed: {} frames played, {} underruns, {} clipped samples",
-        shared.read_pos.load(Ordering::Acquire),
-        shared.xruns.load(Ordering::Acquire),
-        shared.clipped.load(Ordering::Acquire),
-    );
+fn spawn_stdin_reader() -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(|l| l.ok()) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+fn print_event(event: &EngineEvent) {
+    match event {
+        EngineEvent::Position { .. } => {}
+        EngineEvent::TrackChanged { queue_index, track } => {
+            let bits = track
+                .bits_per_sample
+                .map_or("lossy or float".into(), |b| format!("{b} bits"));
+            println!(
+                "track {queue_index}: {} ({} {} Hz, {} ch, {bits})",
+                track.path, track.codec, track.sample_rate, track.channels
+            );
+        }
+        EngineEvent::OutputChanged { output } => println!(
+            "output: {} - {} Hz {:?} {:?}{}{}{}",
+            output.device_name,
+            output.sample_rate,
+            output.sample_format,
+            output.class,
+            if output.resampling {
+                ", resampling"
+            } else {
+                ""
+            },
+            if output.dithering { ", dithering" } else { "" },
+            if output.bit_perfect {
+                ", bit-perfect"
+            } else {
+                ""
+            },
+        ),
+        other => println!("{other:?}"),
+    }
 }

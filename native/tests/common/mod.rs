@@ -1,6 +1,7 @@
 //! Deterministic reference fixtures, synthesized at test time.
 #![allow(dead_code)] // Each test binary uses a different subset.
 
+pub mod engine_rig;
 pub mod harness;
 
 use std::path::PathBuf;

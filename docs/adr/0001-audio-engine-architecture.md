@@ -341,6 +341,36 @@ Deviations and findings from implementation and adversarial review:
 - **Test rig fix.** `decoder_coverage` rendered stale audio during a flush, starving the renderer into silence. This made one test flaky. It now renders frame by frame until new audio follows the flush point.
 - **Verified on the dev PC.** A 24-bit/96 kHz pair played on the 48 kHz-only ALC256: `S32_LE` at 48 000 Hz, exactly 288 000 frames, 0 underruns, 0 clipped; reported not bit-perfect. A native 48 kHz file that follows is reported bit-perfect.
 
+## Implementation notes (step 7, 2026-12-10)
+- **Modules.** `engine/{mod,control,watch,output,events,queue}.rs`. `control.rs` holds the state machine and the API commands. `watch.rs` handles decoder events and the 25 ms watch of the callback's atomics. `output.rs` handles the device side.
+- **Output traits.** `output/backend.rs` defines `DeviceProvider`, `OutputDevice` and `OutputStream`, implemented by `cpal_backend.rs` (`CpalProvider`) and by `null_device.rs` (`NullProvider`).
+  - The null device is a paced thread, optionally faster than real time. It records the plans it opened and the samples it played, and can inject busy devices and device errors. It backs `tests/engine_flow.rs` and will back the debug-only `"null"` device (step 8).
+- **Stale events.** Every decoder request gets a fresh token from `Queue`. Every jump forgets all tokens, so events about older tokens are ignored.
+  - `Ended` carries no token, so control does not trust it. Stream ends are read from the callback's `stream_end`, which a flush or a new Segment clears. They count only once the decoder has sent an event about a post-jump token (proof that it handled the jump's flush), only when no flush is pending (R8), and only after the device buffer has played out.
+  - The one exception is `Ended(EndOfQueue)` when no stream is open (every track failed): it is taken as is.
+- **Jumps.**
+  - Seek, skip and a new queue are soft: `DecoderCmd::Play { start_frame }` goes to the same decoder, which flushes with the 5 ms fade. This also covers a seek in a track the decoder has already moved past (gapless pre-buffer). `DecoderCmd::Seek` is kept for later use (scrubbing).
+  - Stop then play, a device change and a device failure are hard: the stream is closed after its fade and a fresh decoder thread starts.
+- **Fallbacks (from the step 5 notes).**
+  - When the chosen device fails to open, the default device is used and an `Error` reports the original failure.
+  - A rejected plan is retried without that sample format (up to 4 attempts).
+  - On a device failure, the device is reopened at the heard position. A second failure within 5 s stops playback.
+- **Deviation from D4.** `stream.play()` is called as soon as the stream opens, not once 200 ms are buffered. The renderer treats the wait for the first data as silence, not as an underrun, and it does not fade in, so nothing is lost.
+- **Positions.** Track time is `start_frame + playhead * Rs / Ro`, so it is right while resampling (tested).
+  - A seek emits the target position at once.
+  - `TrackChanged` is emitted only when the heard queue item changes, so a seek is not a track change.
+- **Review fixes (tests in `tests/engine_races.rs`).**
+  - The callback now publishes `flush_done`, the last flush it handled. A stream end counts only when `flush_to <= flush_done`. The old `flush_to > read_pos` test missed a jump made after the last End had been reached (`flush_to == read_pos`), so a seek or a new queue in the final drain stopped playback.
+  - The drain is timed only while the device plays, so pausing in the final drain keeps the tail.
+  - Each jump resets the shown position to its target. A skip while paused used to keep the old track's position for "previous" and device changes.
+  - Teardown clears `settled`, and a retired decoder is silenced through an `alive` flag and joined on a background thread. This fixed a late `Ended` after Stop, and a decoder stuck in I/O can no longer block control.
+  - Skip and seek do nothing without a queue.
+  - Segments carry their queue order. When the playhead jumps over segments (tracks shorter than one device period), `TrackChanged` is still emitted for each of them.
+- **Verified on the dev PC (CLI now drives `Engine`).**
+  - A 24/96 pair on the 48 kHz ALC256 played resampled and dithered at `S32_LE` 48 kHz.
+  - A seek past the end skipped to the next track; pause and resume worked.
+  - The next 48 kHz track was reported bit-perfect.
+
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:
   - (a) Raise minSdk to 26 (Android 8.0). This is the recommendation for Phase 1: a single backend, at the cost of Android 7.0/7.1 devices.

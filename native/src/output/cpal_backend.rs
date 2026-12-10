@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use super::backend::{DeviceProvider, OutputDevice, OutputDeviceInfo, OutputStream};
 use super::negotiate::{
     ConfigRange, DeviceCaps, DeviceClass, OutputPlan, RatePolicy, SampleFormat,
 };
@@ -23,17 +24,23 @@ use super::quantize::OutputSample;
 use super::render::Renderer;
 use crate::error::{EngineError, EngineErrorKind, EngineResult};
 
-/// An output device as shown to the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputDeviceInfo {
-    pub id: String,
-    pub name: String,
-    pub class: DeviceClass,
-    pub is_default: bool,
+#[flutter_rust_bridge::frb(ignore)]
+/// The cpal devices of the default host.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CpalProvider {}
+
+impl DeviceProvider for CpalProvider {
+    fn list(&self) -> EngineResult<Vec<OutputDeviceInfo>> {
+        list_output_devices()
+    }
+
+    fn open(&self, id: Option<&str>) -> EngineResult<Box<dyn OutputDevice>> {
+        Ok(Box::new(CpalDevice::open(id)?))
+    }
 }
 
 /// A device opened for capability queries and streams.
-pub struct OutputDevice {
+pub struct CpalDevice {
     device: cpal::Device,
     info: OutputDeviceInfo,
 }
@@ -52,7 +59,7 @@ pub fn list_output_devices() -> EngineResult<Vec<OutputDeviceInfo>> {
         .collect())
 }
 
-impl OutputDevice {
+impl CpalDevice {
     /// Opens `id`, or the default output device when `id` is `None`.
     pub fn open(id: Option<&str>) -> EngineResult<Self> {
         let host = cpal::default_host();
@@ -82,13 +89,15 @@ impl OutputDevice {
         let info = describe(&device, default_id.as_deref())?;
         Ok(Self { device, info })
     }
+}
 
-    pub fn info(&self) -> &OutputDeviceInfo {
+impl OutputDevice for CpalDevice {
+    fn info(&self) -> &OutputDeviceInfo {
         &self.info
     }
 
     /// What the device accepts, in `negotiate`'s terms.
-    pub fn caps(&self) -> EngineResult<DeviceCaps> {
+    fn caps(&self) -> EngineResult<DeviceCaps> {
         let configs = self
             .device
             .supported_output_configs()
@@ -109,9 +118,12 @@ impl OutputDevice {
         })
     }
 
-    /// Opens a stream for `plan` that renders `reader`. It starts paused:
-    /// call `CpalStream::play`.
-    pub fn open_stream(&self, plan: &OutputPlan, reader: StreamReader) -> EngineResult<CpalStream> {
+    /// Opens a stream for `plan` that renders `reader`. It starts paused.
+    fn open_stream(
+        &self,
+        plan: &OutputPlan,
+        reader: StreamReader,
+    ) -> EngineResult<Box<dyn OutputStream>> {
         let shared = Arc::clone(&reader.shared);
         let stream = match plan.format {
             SampleFormat::I16 => self.build::<i16>(plan, reader),
@@ -122,13 +134,15 @@ impl OutputDevice {
                 "I24 is never offered by the cpal backend",
             )),
         }?;
-        Ok(CpalStream {
+        Ok(Box::new(CpalStream {
             stream,
             shared,
             plan: *plan,
-        })
+        }))
     }
+}
 
+impl CpalDevice {
     fn build<T>(&self, plan: &OutputPlan, reader: StreamReader) -> EngineResult<cpal::Stream>
     where
         T: OutputSample + cpal::SizedSample + Send + 'static,
@@ -175,31 +189,31 @@ pub struct CpalStream {
     plan: OutputPlan,
 }
 
-impl CpalStream {
-    pub fn play(&self) -> EngineResult<()> {
+impl OutputStream for CpalStream {
+    fn play(&self) -> EngineResult<()> {
         self.stream.play().map_err(device_error)
     }
 
     /// Stops the device callback. Some backends cannot (UnsupportedOperation):
     /// the renderer then keeps writing silence, which is fine (D6).
-    pub fn pause(&self) -> EngineResult<()> {
+    fn pause(&self) -> EngineResult<()> {
         match self.stream.pause() {
             Err(err) if err.kind() == cpal::ErrorKind::UnsupportedOperation => Ok(()),
             other => other.map_err(device_error),
         }
     }
 
-    pub fn shared(&self) -> &Arc<SharedState> {
+    fn shared(&self) -> &Arc<SharedState> {
         &self.shared
     }
 
     /// Frames the device buffers after the callback, when known: audio the
     /// callback has rendered is heard up to this much later.
-    pub fn device_buffer_frames(&self) -> Option<u32> {
+    fn device_buffer_frames(&self) -> Option<u32> {
         self.stream.buffer_size().ok()
     }
 
-    pub fn plan(&self) -> &OutputPlan {
+    fn plan(&self) -> &OutputPlan {
         &self.plan
     }
 }

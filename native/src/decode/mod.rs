@@ -112,6 +112,9 @@ pub enum DecoderEvent {
     Ended { at: u64, reason: EndReason },
 }
 
+/// Where the decoder thread sends its events.
+pub type Emit = Box<dyn Fn(DecoderEvent) -> bool + Send>;
+
 /// Owner side of the decoder thread. Dropping it stops the thread.
 pub struct DecoderHandle {
     commands: Sender<DecoderCmd>,
@@ -121,6 +124,12 @@ pub struct DecoderHandle {
 impl DecoderHandle {
     /// Starts the decoder thread; events are sent to `events`.
     pub fn spawn(events: Sender<DecoderEvent>) -> io::Result<Self> {
+        Self::spawn_with(Box::new(move |event| events.send(event).is_ok()))
+    }
+
+    /// Starts the decoder thread; each event is passed to `events`, which
+    /// returns false once nobody listens.
+    pub fn spawn_with(events: Emit) -> io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("ltmn-decoder".into())

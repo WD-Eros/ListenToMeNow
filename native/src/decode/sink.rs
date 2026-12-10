@@ -12,11 +12,10 @@
 //!   everything up to the first `Segment` at or after the flush point.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::Sender;
 
 use super::convert::ChannelMap;
 use super::resample::StreamResampler;
-use super::{DecoderEvent, SourceFormat, SourceRates, NO_TRACK};
+use super::{DecoderEvent, Emit, SourceFormat, SourceRates, NO_TRACK};
 use crate::error::EngineResult;
 use crate::output::protocol::{EndReason, Marker, StreamWriter};
 
@@ -158,7 +157,7 @@ impl Sink {
     }
 
     /// Pushes due markers, then frames up to the next marker.
-    pub(super) fn push_step(&mut self, events: &Sender<DecoderEvent>) -> Push {
+    pub(super) fn push_step(&mut self, events: &Emit) -> Push {
         let mut progress = false;
         while let Some(&marker) = self.markers.front() {
             if marker.at() > self.writer.write_pos() {
@@ -172,7 +171,7 @@ impl Sink {
             if let Marker::End { at, reason } = marker {
                 // Sent once the marker is in the ring: every frame before
                 // it is there too, so the stream can be drained.
-                if events.send(DecoderEvent::Ended { at, reason }).is_err() {
+                if !events(DecoderEvent::Ended { at, reason }) {
                     log::debug!("decoder event dropped: controller is gone");
                 }
             }

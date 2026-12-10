@@ -7,6 +7,8 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/engine.dart';
+import 'api/player.dart';
+import 'api/types.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -24,10 +26,84 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<EngineEvent> dco_decode_StreamSink_engine_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  OutputInfo dco_decode_box_autoadd_output_info(dynamic raw);
+
+  @protected
+  TrackInfo dco_decode_box_autoadd_track_info(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  EngineError dco_decode_engine_error(dynamic raw);
+
+  @protected
+  EngineErrorKind dco_decode_engine_error_kind(dynamic raw);
+
+  @protected
+  EngineEvent dco_decode_engine_event(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<OutputDeviceInfo> dco_decode_list_output_device_info(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  OutputDeviceInfo dco_decode_output_device_info(dynamic raw);
+
+  @protected
+  OutputInfo dco_decode_output_info(dynamic raw);
+
+  @protected
+  OutputPath dco_decode_output_path(dynamic raw);
+
+  @protected
+  OutputSampleFormat dco_decode_output_sample_format(dynamic raw);
+
+  @protected
+  PlaybackState dco_decode_playback_state(dynamic raw);
+
+  @protected
+  TrackInfo dco_decode_track_info(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -36,10 +112,88 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<EngineEvent> sse_decode_StreamSink_engine_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  OutputInfo sse_decode_box_autoadd_output_info(SseDeserializer deserializer);
+
+  @protected
+  TrackInfo sse_decode_box_autoadd_track_info(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  EngineError sse_decode_engine_error(SseDeserializer deserializer);
+
+  @protected
+  EngineErrorKind sse_decode_engine_error_kind(SseDeserializer deserializer);
+
+  @protected
+  EngineEvent sse_decode_engine_event(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<OutputDeviceInfo> sse_decode_list_output_device_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  OutputDeviceInfo sse_decode_output_device_info(SseDeserializer deserializer);
+
+  @protected
+  OutputInfo sse_decode_output_info(SseDeserializer deserializer);
+
+  @protected
+  OutputPath sse_decode_output_path(SseDeserializer deserializer);
+
+  @protected
+  OutputSampleFormat sse_decode_output_sample_format(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaybackState sse_decode_playback_state(SseDeserializer deserializer);
+
+  @protected
+  TrackInfo sse_decode_track_info(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -48,13 +202,67 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  void sse_encode_StreamSink_engine_event_Sse(
+    RustStreamSink<EngineEvent> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_output_info(
+    OutputInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_track_info(
+    TrackInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_engine_error(EngineError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_engine_error_kind(
+    EngineErrorKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_engine_event(EngineEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_output_device_info(
+    List<OutputDeviceInfo> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -63,16 +271,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_output_device_info(
+    OutputDeviceInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_output_info(OutputInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_output_path(OutputPath self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_output_sample_format(
+    OutputSampleFormat self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playback_state(PlaybackState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_track_info(TrackInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
 }
 
 // Section: wire_class

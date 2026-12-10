@@ -271,6 +271,7 @@ impl<T: OutputSample> Renderer<T> {
                 .store(pack_playhead(self.token, frames), Ordering::Release);
         }
         shared.read_pos.store(self.read_pos, Ordering::Release);
+        shared.flush_done.store(self.flushed_to, Ordering::Release);
         if clipped > 0 {
             shared.clipped.fetch_add(clipped, Ordering::Relaxed);
         }

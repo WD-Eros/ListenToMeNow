@@ -5,6 +5,7 @@ use std::io;
 
 use symphonia::core::errors::Error as SymphoniaError;
 
+#[flutter_rust_bridge::frb(ignore)]
 /// Category of an engine failure, stable across the FFI boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EngineErrorKind {
@@ -21,6 +22,7 @@ pub enum EngineErrorKind {
     Internal,
 }
 
+#[flutter_rust_bridge::frb(ignore)]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{kind:?}: {message}")]
 pub struct EngineError {

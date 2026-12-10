@@ -4,13 +4,13 @@
 //! markers reach the stream.
 
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
 use super::convert::ChannelMap;
 use super::sink::{Push, Sink};
 use super::source::TrackSource;
-use super::{DecoderCmd, DecoderEvent, SourceRates};
+use super::{DecoderCmd, DecoderEvent, Emit, SourceRates};
 use crate::error::{EngineError, EngineErrorKind, EngineResult};
 use crate::output::protocol::{EndReason, StreamWriter, MAX_CHANNELS};
 
@@ -55,7 +55,7 @@ enum Next {
 }
 
 pub(super) struct Worker {
-    events: Sender<DecoderEvent>,
+    events: Emit,
     sink: Option<Sink>,
     current: Option<Current>,
     next: Next,
@@ -66,7 +66,7 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) fn new(events: Sender<DecoderEvent>) -> Self {
+    pub(super) fn new(events: Emit) -> Self {
         Self {
             events,
             sink: None,
@@ -363,8 +363,8 @@ impl Worker {
     }
 }
 
-fn emit(events: &Sender<DecoderEvent>, event: DecoderEvent) {
-    if events.send(event).is_err() {
+fn emit(events: &Emit, event: DecoderEvent) {
+    if !events(event) {
         log::debug!("decoder event dropped: controller is gone");
     }
 }

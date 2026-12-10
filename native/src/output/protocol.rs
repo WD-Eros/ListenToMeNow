@@ -89,6 +89,9 @@ pub struct SharedState {
     // Callback -> control.
     pub playhead: AtomicU64,
     pub read_pos: AtomicU64,
+    /// Highest `flush_to` the callback has handled: a flush is pending
+    /// while `flush_to > flush_done`.
+    pub flush_done: AtomicU64,
     pub transport_ack: AtomicU8,
     /// 0 while playing, else the `EndReason` that was reached.
     pub stream_end: AtomicU8,
@@ -107,6 +110,7 @@ impl Default for SharedState {
             gain_bits: AtomicU64::new(1.0f64.to_bits()),
             playhead: AtomicU64::new(pack_playhead(0, 0)),
             read_pos: AtomicU64::new(0),
+            flush_done: AtomicU64::new(0),
             transport_ack: AtomicU8::new(Transport::Playing as u8),
             stream_end: AtomicU8::new(0),
             xruns: AtomicU32::new(0),
