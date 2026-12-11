@@ -130,7 +130,7 @@ Add `[profile.dev.package."*"] opt-level = 3` so debug app builds still decode a
 | `output/negotiate.rs` | Pure plan selection (D3.4, D4) |
 | `output/cpal_backend.rs` | Device enumeration (default plus `hw:`), typed stream per plan, error callback to atomics |
 | `output/null_backend.rs` | Device-less backend: manual pull (tests) or a paced thread (CI and the debug-only `"null"` device) |
-| `platform/android.rs` | `cfg(android)`: JNI `nativeInit(context)` calls `ndk_context::initialize_android_context`; mixer rate query |
+| `platform/android.rs` | `cfg(android)`: JNI `nativeInit(context, mixerRate)` calls `ndk_context::initialize_android_context` and stores the mixer rate; `nativeBecomingNoisy()` pauses |
 
 Other locations:
 - Rust tests: `native/tests/{common/mod.rs, decode_exact.rs, gapless.rs, render_rt_safety.rs, engine_flow.rs}`, plus `native/tests/fixtures/` with `generate.sh`.
@@ -178,10 +178,10 @@ pub struct EngineError { pub kind: EngineErrorKind, pub message: String } // thr
 - Re-subscribing (for example after a hot restart) immediately replays the current state, output, track, and position.
 
 ### D9. Android bootstrap (step 9)
-- **Context bootstrap.** Kotlin `AudioBootstrap` loads the Rust library (`System.loadLibrary`), and `AudioBootstrap.nativeInit(applicationContext)` is called in `MainActivity.onCreate` before `super.onCreate`. The Rust side exports `Java_org_listentomenow_listen_1to_1me_1now_AudioBootstrap_nativeInit` (JNI escapes `_` as `_1`). It stores the JavaVM plus a global ref, and costs microseconds.
+- **Context bootstrap.** Kotlin `AudioBootstrap` loads the Rust library (`System.loadLibrary`) and calls `nativeInit(applicationContext, mixerRate)` from `MainApplication.onCreate`, so every entry point of the process (the activity now, a playback service later) is covered. The mixer rate is `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE`, read in Kotlin. The Rust side exports `Java_org_listentomenow_listen_1to_1me_1now_AudioBootstrap_nativeInit` (JNI escapes `_` as `_1`). It stores the JavaVM plus a global ref, and costs microseconds.
 - **minSdk 26** for both the app and `rust_builder`, if Q1 is answered (a).
 - **No cpal `realtime` feature.** It forces AAudio LowLatency mode, which costs power and brings nothing for music.
-- **File access.** The test screen gets the READ_MEDIA_AUDIO permission for plain file paths. Content URIs (SAF) belong to Phase 2.
+- **File access.** No permission in Phase 1: `file_selector_android` copies each picked file into the app cache and returns its path. READ_MEDIA_AUDIO arrives with the library scan (Phase 2).
 
 ## Test strategy
 - **Deterministic fixtures.**
@@ -386,6 +386,19 @@ Deviations and findings from implementation and adversarial review:
   - `integration_test/player_test.dart`: a WAV written by Dart plays on the `"null"` device through FRB, with the expected event order. Argument validation is checked too.
   - A Dart `StreamSubscription.cancel()` on the engine stream never completes, because the engine keeps its latest subscriber. Do not await it.
 - **Startup.** First frame rasterized in 130-139 ms (profile, 3 runs), against 106-137 ms in Phase 0: no change, since the engine is not started.
+
+## Implementation notes (step 9, 2026-12-11)
+- **cpal on every target.** `SystemDevices` uses `CpalProvider` everywhere. On Android, `ensure_host_ready` refuses to touch cpal until the bootstrap has run (cpal's AAudio host panics without the context), `rate_policy()` returns `MixerRate`, and every AAudio device is `Shared`.
+- **Bootstrap (`platform/`).** Raw `jni-sys` calls (`GetJavaVM`, `NewGlobalRef`) are enough; the `jni` crate is not needed. A mutex guards the one-time `ndk_context` setup, and a failed attempt can be retried. `mixer_rate_from` keeps 8-192 kHz (cpal's AAudio rate list stops at 192 kHz) and falls back to 48 kHz.
+- **Default device.** AAudio does not list its default device (the one that follows the system routing), so `list_output_devices` adds it, and `CpalDevice::open` accepts its id (`aaudio:-1`). Plain ALSA without a sound server behaves the same.
+- **Route changes.** `DeviceProvider::routine_disconnects` (true on Android): a disconnected stream means headphones or Bluetooth came or went. The engine reopens where playback was, in the same play or pause state, without an `Error` event. More than 4 route changes within 5 s count as a device failure. `ACTION_AUDIO_BECOMING_NOISY` pauses playback first (`nativeBecomingNoisy`), so unplugging headphones never plays out loud. Tests: `tests/engine_routes.rs`.
+- **Drain.** cpal's AAudio `buffer_size()` reports one burst, while the client buffer, the mixer and Bluetooth hold up to about 300 ms more. The drain margin is 500 ms on Android (20 ms elsewhere), so the end of the last track is never cut.
+- **Verified on the Redmi Note 11 Pro 5G (Android 13, mixer at 48 kHz).** `integration_test/device_output_test.dart` (run with `--dart-define=REAL_OUTPUT=true`) plays on the AAudio default device: 44.1 kHz comes out at 48 kHz F32, resampled by the engine; 48 kHz passes untouched; no error. The list shows the default device, the earpiece, the speaker and one more route. The bootstrap costs 9-12 ms at process start (6 ms `loadLibrary`, 3-5 ms mixer-rate query).
+- **Fixed on the device.** The debug-only `"null"` device also claimed to be the default; `SystemDevices` now clears that flag.
+- **Known limits (Phase 2).**
+  - MixerRate uses the primary mixer's rate. USB DACs and Bluetooth have their own mixer threads, so Android may still resample on those routes, and `OutputInfo.resampling` reports only the engine's own resampling.
+  - The device list includes routes such as the earpiece or telephony, AAudio ids change on reconnection, and the default device's name is cpal's English "Default Device". The device picker (Phase 2) must filter, map and localise these.
+  - `TrackChanged` and `Position` arrive early by the output latency, which is larger on Bluetooth (D6).
 
 ## Risks and open questions
 - **Q1. Android minimum version (owner decision; blocks step 9).** cpal 0.18 hard-links `libaaudio.so`. With minSdk below 26 the Android build fails to link (verified: NDK 28.2 has no stub below API 26), and the app could not load on Android 7.x anyway. The options are:

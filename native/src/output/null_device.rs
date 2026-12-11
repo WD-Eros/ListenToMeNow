@@ -32,6 +32,8 @@ pub struct NullConfig {
     pub speed: f64,
     /// Keep the rendered samples (as f64) for inspection.
     pub capture: bool,
+    /// Disconnects are route changes, as on Android.
+    pub routine_disconnects: bool,
 }
 
 impl Default for NullConfig {
@@ -53,6 +55,7 @@ impl Default for NullConfig {
             },
             speed: 1.0,
             capture: false,
+            routine_disconnects: false,
         }
     }
 }
@@ -117,6 +120,10 @@ impl NullProvider {
 }
 
 impl DeviceProvider for NullProvider {
+    fn routine_disconnects(&self) -> bool {
+        self.config.routine_disconnects
+    }
+
     fn list(&self) -> EngineResult<Vec<OutputDeviceInfo>> {
         Ok(self.config.ids.iter().map(|id| self.info(id)).collect())
     }

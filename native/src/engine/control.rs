@@ -69,6 +69,9 @@ pub(super) struct Control {
     pub want_play: bool,
     pub shown: Shown,
     pub last_device_failure: Option<Instant>,
+    /// Recent routine disconnects (route changes), to catch a device that
+    /// keeps dropping out.
+    pub route_changes: Vec<Instant>,
     /// Cleared when the decoder is retired: its later events are dropped.
     pub decoder_alive: Option<Arc<AtomicBool>>,
     /// Order in which segments were queued (see `Segment::seq`).
@@ -91,6 +94,7 @@ impl Control {
             want_play: false,
             shown: Shown::default(),
             last_device_failure: None,
+            route_changes: Vec::new(),
             decoder_alive: None,
             segment_seq: 0,
         }

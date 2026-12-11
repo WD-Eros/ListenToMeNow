@@ -6,6 +6,10 @@
 //! `Direct` only when it is an ALSA `hw:` PCM: everything else (default,
 //! pipewire, pulse, plughw) has a converter or mixer in between.
 //!
+//! On Android (AAudio) every device is `Shared` and streams open at the
+//! mixer rate (D4, MixerRate), once the Kotlin bootstrap has handed over
+//! the app context (D9).
+//!
 //! cpal's ALSA I24 is 4-byte S24_LE only and our `I24` is not a cpal sample
 //! type, so devices are offered as I16, I32 or F32 (ADR D2).
 
@@ -47,21 +51,56 @@ pub struct CpalDevice {
 
 /// Lists the output devices of the default host.
 pub fn list_output_devices() -> EngineResult<Vec<OutputDeviceInfo>> {
+    ensure_host_ready()?;
     let host = cpal::default_host();
-    let default_id = host
-        .default_output_device()
+    let default = host.default_output_device();
+    let default_id = default
+        .as_ref()
         .and_then(|d| d.id().ok())
         .map(|id| id.to_string());
     let devices = host.output_devices().map_err(device_error)?;
-    Ok(devices
+    let mut listed: Vec<OutputDeviceInfo> = devices
         .filter_map(|device| describe(&device, default_id.as_deref()).ok())
         .filter(|info| !is_numeric_card_alias(&info.id))
-        .collect())
+        .collect();
+    // AAudio lists the routes (speaker, headset...) but not its default
+    // device, the one that follows the system's routing.
+    if let Some(device) = default {
+        if !listed.iter().any(|info| info.is_default) {
+            if let Ok(info) = describe(&device, default_id.as_deref()) {
+                listed.insert(0, info);
+            }
+        }
+    }
+    Ok(listed)
+}
+
+/// cpal's AAudio host panics without the Android context: refuse to touch
+/// it until the bootstrap has run.
+fn ensure_host_ready() -> EngineResult<()> {
+    #[cfg(target_os = "android")]
+    if !crate::platform::android::context_ready() {
+        return Err(EngineError::new(
+            EngineErrorKind::DeviceUnavailable,
+            "the Android audio bootstrap did not run",
+        ));
+    }
+    Ok(())
+}
+
+/// SourceRate on desktop. MixerRate on Android, where AAudio would
+/// otherwise resample with a quality that varies by OS version (D4).
+fn rate_policy() -> RatePolicy {
+    #[cfg(target_os = "android")]
+    return RatePolicy::MixerRate(crate::platform::android::mixer_rate());
+    #[cfg(not(target_os = "android"))]
+    RatePolicy::SourceRate
 }
 
 impl CpalDevice {
     /// Opens `id`, or the default output device when `id` is `None`.
     pub fn open(id: Option<&str>) -> EngineResult<Self> {
+        ensure_host_ready()?;
         let host = cpal::default_host();
         let device = match id {
             None => host.default_output_device(),
@@ -73,7 +112,12 @@ impl CpalDevice {
                     .output_devices()
                     .map_err(device_error)?
                     .find(|d| d.id().ok().as_ref() == Some(&wanted));
-                exact.or_else(|| host.device_by_id(&wanted))
+                exact.or_else(|| host.device_by_id(&wanted)).or_else(|| {
+                    // The default device is not always enumerated (AAudio,
+                    // plain ALSA), yet `list_output_devices` offers it.
+                    host.default_output_device()
+                        .filter(|d| d.id().ok().as_ref() == Some(&wanted))
+                })
             }
         }
         .ok_or_else(|| {
@@ -113,7 +157,7 @@ impl OutputDevice for CpalDevice {
             .collect();
         Ok(DeviceCaps {
             class: self.info.class,
-            policy: RatePolicy::SourceRate,
+            policy: rate_policy(),
             configs,
         })
     }

@@ -157,6 +157,42 @@ fn mixer_rate_policy_always_opens_at_the_mixer_rate() {
     );
 }
 
+/// What cpal 0.18 reports for AAudio's default device: its 15 fixed rates
+/// for channel counts 1, 2, 4, 6 and 8, in I16 and F32.
+fn cpal_aaudio_default(mixer_rate: u32) -> DeviceCaps {
+    const RATES: [u32; 15] = [
+        5_512, 8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 64_000,
+        88_200, 96_000, 176_400, 192_000,
+    ];
+    DeviceCaps {
+        class: DeviceClass::Shared,
+        policy: RatePolicy::MixerRate(mixer_rate),
+        configs: [1, 2, 4, 6, 8]
+            .into_iter()
+            .flat_map(|channels| discrete(channels, &RATES, &[I16, F32]))
+            .collect(),
+    }
+}
+
+#[test]
+fn cpal_aaudio_caps_open_at_the_mixer_rate_in_float() {
+    for mixer in [44_100, 48_000, 96_000] {
+        for (rate, bits) in [(44_100, Some(16)), (48_000, Some(24)), (96_000, None)] {
+            let got = plan(&cpal_aaudio_default(mixer), &source(rate, 2, bits));
+            assert_eq!(
+                got,
+                (mixer, 2, F32, rate != mixer, false),
+                "{rate} on {mixer}"
+            );
+        }
+    }
+    // A 5.1 source keeps its six channels on the default device.
+    assert_eq!(
+        plan(&cpal_aaudio_default(48_000), &source(44_100, 6, Some(24))).1,
+        6
+    );
+}
+
 #[test]
 fn direct_prefers_float_only_when_integers_are_shallower_than_the_source() {
     let caps = DeviceCaps {

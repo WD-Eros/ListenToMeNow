@@ -36,11 +36,19 @@ impl Default for SystemDevices {
 }
 
 impl DeviceProvider for SystemDevices {
+    fn routine_disconnects(&self) -> bool {
+        cfg!(target_os = "android")
+    }
+
     fn list(&self) -> EngineResult<Vec<OutputDeviceInfo>> {
         #[allow(unused_mut)]
         let mut devices = platform::list()?;
         #[cfg(debug_assertions)]
-        devices.extend(self.null.list()?);
+        // Never the default: the system's own default device is.
+        devices.extend(self.null.list()?.into_iter().map(|info| OutputDeviceInfo {
+            is_default: false,
+            ..info
+        }));
         Ok(devices)
     }
 
@@ -53,7 +61,7 @@ impl DeviceProvider for SystemDevices {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+/// The real devices: cpal (ALSA, WASAPI, CoreAudio, AAudio).
 mod platform {
     use crate::error::EngineResult;
     use crate::output::backend::{DeviceProvider, OutputDevice, OutputDeviceInfo};
@@ -65,23 +73,5 @@ mod platform {
 
     pub fn open(id: Option<&str>) -> EngineResult<Box<dyn OutputDevice>> {
         CpalProvider {}.open(id)
-    }
-}
-
-/// Android output arrives with step 9 (AAudio through cpal).
-#[cfg(target_os = "android")]
-mod platform {
-    use crate::error::{EngineError, EngineErrorKind, EngineResult};
-    use crate::output::backend::{OutputDevice, OutputDeviceInfo};
-
-    pub fn list() -> EngineResult<Vec<OutputDeviceInfo>> {
-        Ok(Vec::new())
-    }
-
-    pub fn open(_id: Option<&str>) -> EngineResult<Box<dyn OutputDevice>> {
-        Err(EngineError::new(
-            EngineErrorKind::DeviceUnavailable,
-            "audio output is not available on Android yet",
-        ))
     }
 }

@@ -272,6 +272,11 @@ impl Output {
         })
     }
 
+    /// See `DeviceProvider::routine_disconnects`.
+    pub fn routine_disconnects(&self) -> bool {
+        self.devices.routine_disconnects()
+    }
+
     /// Output rate of the open stream.
     pub fn rate(&self) -> Option<u32> {
         self.live.as_ref().map(|l| l.stream.plan().sample_rate)
@@ -283,8 +288,17 @@ impl Output {
 fn drain_time(stream: &dyn OutputStream) -> Duration {
     let rate = u64::from(stream.plan().sample_rate.max(1));
     let frames = u64::from(stream.device_buffer_frames().unwrap_or(0));
-    Duration::from_millis(2 * frames * 1000 / rate + 20)
+    Duration::from_millis(2 * frames * 1000 / rate) + DRAIN_MARGIN
 }
+
+/// AAudio reports one burst as its buffer, while the client buffer, the
+/// system mixer and Bluetooth hold far more (up to about 300 ms on A2DP):
+/// wait long enough that closing the stream never cuts the last notes.
+const DRAIN_MARGIN: Duration = if cfg!(target_os = "android") {
+    Duration::from_millis(500)
+} else {
+    Duration::from_millis(20)
+};
 
 impl Drop for Output {
     fn drop(&mut self) {

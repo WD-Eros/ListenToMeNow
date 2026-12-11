@@ -82,8 +82,18 @@ pub fn set_output_device(device_id: Option<String>) -> Result<(), EngineError> {
     send(Command::SetOutputDevice(device_id))
 }
 
+static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+
+/// Pauses playback if the engine runs; never starts it (Android's
+/// "becoming noisy" broadcast can arrive before any playback).
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn pause_if_running() {
+    if let Some(Some(engine)) = ENGINE.get() {
+        let _ = engine.send(Command::Pause);
+    }
+}
+
 fn send(command: Command) -> Result<(), EngineError> {
-    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| match Engine::start(Box::new(SystemDevices::new())) {
         Ok(engine) => Some(engine),
         Err(err) => {

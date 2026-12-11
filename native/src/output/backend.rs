@@ -24,6 +24,13 @@ pub struct OutputDeviceInfo {
 pub trait DeviceProvider: Send {
     fn list(&self) -> EngineResult<Vec<OutputDeviceInfo>>;
     fn open(&self, id: Option<&str>) -> EngineResult<Box<dyn OutputDevice>>;
+
+    /// Whether a disconnected stream is a routine route change (Android:
+    /// headphones plugged in or out, Bluetooth connecting) rather than a
+    /// failure. The engine then moves to the new route silently.
+    fn routine_disconnects(&self) -> bool {
+        false
+    }
 }
 
 #[flutter_rust_bridge::frb(ignore)]

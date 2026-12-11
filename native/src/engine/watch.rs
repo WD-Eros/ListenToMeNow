@@ -14,6 +14,10 @@ use crate::output::protocol::{DeviceError, EndReason};
 /// retrying again.
 const RETRY_WINDOW: Duration = Duration::from_secs(5);
 
+/// Routine disconnects allowed within `RETRY_WINDOW` before they count as
+/// a failure (a Bluetooth headset connecting can cause two).
+const ROUTE_CHANGES_PER_WINDOW: usize = 4;
+
 impl Control {
     pub fn decoder_event(&mut self, event: DecoderEvent) {
         match event {
@@ -121,7 +125,11 @@ impl Control {
     pub fn tick(&mut self) {
         let poll = self.out.poll();
         if let Some(code) = poll.device_error {
-            let message = if code == DeviceError::Disconnected as u8 {
+            let disconnected = code == DeviceError::Disconnected as u8;
+            if disconnected && self.out.routine_disconnects() && self.note_route_change() {
+                return self.follow_route();
+            }
+            let message = if disconnected {
                 "output device disconnected"
             } else {
                 "output device failed"
@@ -227,6 +235,23 @@ impl Control {
             self.shown.output = Some(info.clone());
             self.emit(EngineEvent::OutputChanged { output: info });
         }
+    }
+
+    /// Counts a routine disconnect; `false` once they come too often.
+    fn note_route_change(&mut self) -> bool {
+        let now = Instant::now();
+        self.route_changes
+            .retain(|at| now.duration_since(*at) < RETRY_WINDOW);
+        self.route_changes.push(now);
+        self.route_changes.len() <= ROUTE_CHANGES_PER_WINDOW
+    }
+
+    /// The system moved audio to another route: reopen where playback was,
+    /// in the same play/pause state, without reporting an error.
+    fn follow_route(&mut self) {
+        self.out.drop_device();
+        let frame = self.heard_frame();
+        self.jump(self.current_index(), frame, true);
     }
 
     /// Reports a device failure and reopens a device where playback was;

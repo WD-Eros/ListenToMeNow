@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `check_text`, `send`, `validate_queue`
+// These functions are ignored because they are not marked as `pub`: `check_text`, `pause_if_running`, `send`, `validate_queue`
 
 /// Subscribes to engine events. The latest subscriber wins; it receives
 /// the current state, output, track and position at once.
